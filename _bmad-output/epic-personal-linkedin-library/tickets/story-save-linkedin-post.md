@@ -19,7 +19,7 @@ risk: medium
 
 ## Description
 
-The owner saves a LinkedIn post from an action attached to that post, with its available text, author, source URL, and outbound links in the local library. The saved record provides the capture data that the category story organizes.
+The owner saves a LinkedIn post from an action attached to that post, with its available text, author, source URL, and outbound links in the local library; its saved records and built inline save control are reused by later capture stories. The saved record provides the capture data that the category story organizes.
 
 ## Requirements
 
