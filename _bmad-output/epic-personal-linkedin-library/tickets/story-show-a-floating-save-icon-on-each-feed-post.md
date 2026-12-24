@@ -64,3 +64,4 @@ Verify: In Chrome on a current LinkedIn feed with at least two visible posts, co
 - Decision: 2026-12-24 — No separate UX design artifact is needed; the owner specified the floating icon on each feed post.
 - The owner performs the real-LinkedIn walkthrough with their own Chrome session.
 - This follow-up replaces the inline Save to PostVault button built by Story 1.
+- Dropped: 2026-12-24 — The owner decided to keep the built inline Save to PostVault button per feed post; this floating-icon follow-up is obsolete.

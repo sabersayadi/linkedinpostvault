@@ -1,12 +1,12 @@
 # PostVault — Project Aim & Architecture Brief
 
-**Status:** Working product brief; a floating per-post save icon and a per-post screenshot-capture story remain open.  
+**Status:** Working product brief; a per-post screenshot-capture story remains open.  
 **Updated:** 2026-12-24  
-**Purpose:** Record PostVault's personal-use goal, expected behavior, current design, and the remaining work. The architecture below distinguishes implemented behavior from the floating-icon and screenshot-capture follow-ups.
+**Purpose:** Record PostVault's personal-use goal, expected behavior, current design, and the remaining work. The architecture below distinguishes implemented behavior from the screenshot-capture follow-up.
 
 ## 1. Aim
 
-PostVault helps its owner save useful LinkedIn posts and find value in them later, instead of losing them in a busy feed or a pile of browser bookmarks. The primary flow is one click on a floating PostVault save icon displayed on each individual post in the feed: save that post's text, author, source link, outbound links, and a screenshot crop of the post when available. The owner can add personal context or a follow-up, then find the post later by searching its content, author, topic, image text, or notes. The dashboard groups saved content into needs such as learning, action/task, and job opportunity.
+PostVault helps its owner save useful LinkedIn posts and find value in them later, instead of losing them in a busy feed or a pile of browser bookmarks. The primary flow is one click on the inline Save to PostVault button displayed on each individual post in the feed: save that post's text, author, source link, outbound links, and a screenshot crop of the post when available. The owner can add personal context or a follow-up, then find the post later by searching its content, author, topic, image text, or notes. The dashboard groups saved content into needs such as learning, action/task, and job opportunity.
 
 **Draft product promise:** “Save the ideas worth keeping. Find them again when they matter.” This is a proposed summary, not a tagline decision.
 
@@ -16,7 +16,7 @@ PostVault helps its owner save useful LinkedIn posts and find value in them late
 
 A user should be able to:
 
-1. Click the floating PostVault save icon displayed on each individual LinkedIn feed post; capture that post, not the whole feed or page.
+1. Click the inline Save to PostVault button displayed on each individual LinkedIn feed post; capture that post, not the whole feed or page.
 2. Keep useful context: source link, author, full readable post text, outbound links, save date, and—when available—a screenshot cropped to the selected post's visible bounds. The screenshot supplements the searchable text; it does not replace it.
 3. Add a private note, personal takeaway, tags, a task, or a reminder.
 4. Return to a personal library and search or filter saved items.
@@ -27,7 +27,7 @@ A user should be able to:
 
 PostVault may suggest tags locally from hashtags, known topics, repeated words, and OCR text. The user can add or dismiss tags. Optional AI may create a summary and tag suggestions when the user explicitly enables and configures a provider. Tasks and reminders are lightweight ways to act on a saved post.
 
-The structured text/link capture, local library, and category flows are implemented and covered by mock-feed tests. The per-post save control currently renders as an inline Save to PostVault button; replacing it with a floating save icon on each feed post is a follow-up story. A screenshot crop initiated by that same per-post action is a second remaining capture story. Authenticated behavior against current LinkedIn markup still needs the owner's Chrome walkthrough.
+The structured text/link capture, local library, and category flows are implemented and covered by mock-feed tests. The per-post save control renders as an inline Save to PostVault button in the feed, and the owner chose to keep it. A screenshot crop initiated by that same per-post action remains a capture story. Authenticated behavior against current LinkedIn markup still needs the owner's Chrome walkthrough.
 
 ## 3. Expected outputs
 
@@ -66,11 +66,10 @@ PostVault is a Chrome Manifest V3 extension. Its current responsibilities are di
 
 | Part | Responsibility |
 | --- | --- |
-| LinkedIn page helper | Detects eligible feed posts, attaches a per-post save control to each detected post (currently an inline button; the floating save icon is pending Story 4), extracts that post's text/author/source/links, and can report its viewport bounds. |
+| LinkedIn page helper | Detects eligible feed posts, attaches a per-post save control to each detected post (the inline Save to PostVault button), extracts that post's text/author/source/links, and can report its viewport bounds. |
 | Extension background worker | Coordinates extension events, validates and stores structured post data, and routes requests between the page helper, side panel, and processing components. |
 | Side panel | Provides the existing quick-save flow and can request a visible-tab screenshot cropped around a selected post. |
-| Floating per-post save icon follow-up | Pending Story 4: replace the current inline save button with a floating save icon on each detected feed post; clicking the icon captures that post. |
-| Per-post screenshot follow-up | Pending Story 3: connect the same per-post save icon to a screenshot crop of that post's visible bounds and store it with the same item; screenshot failure must not discard text or links. |
+| Per-post screenshot follow-up | Pending Story 3: connect the same inline save button to a screenshot crop of that post's visible bounds and store it with the same item; screenshot failure must not discard text or links. |
 | Dashboard | Provides the larger library experience: browsing, search, editing, tags, tasks, reminders, settings, and backups. |
 | Local database | Stores item records and screenshot image files in browser-managed IndexedDB. |
 | Local processing | Creates topic/keyword tags and uses Tesseract.js for OCR without sending those operations to a server. |
@@ -79,7 +78,7 @@ PostVault is a Chrome Manifest V3 extension. Its current responsibilities are di
 
 ### Simplified data flow
 
-1. The owner clicks the floating PostVault save icon displayed on one LinkedIn post in the feed.
+1. The owner clicks the inline Save to PostVault button displayed on one LinkedIn post in the feed.
 2. The page helper extracts that post's full available text, author, source URL, and direct outbound links.
 3. The follow-up screenshot story attempts to capture and crop the selected post's visible bounds during the same save action; it must not capture the whole feed or neighboring posts.
 4. Post data is saved locally. If the screenshot succeeds, its image blob is stored separately and associated with the same item; if it fails, text and links remain saved and the UI reports the missing screenshot.
@@ -108,7 +107,7 @@ Revisit these boundaries only if the product goal changes.
 ## 8. What is known today
 
 - The repository contains a Chrome Manifest V3 extension with a LinkedIn page helper, per-post save control, side panel, dashboard, background worker, local data libraries, and an offscreen OCR page.
-- The current per-post control is an inline Save to PostVault button that captures structured post text, author, source URL, and outbound links. Replacing that button with a floating save icon on each feed post is the next follow-up (Story 4); per-post screenshot capture from the same click is the following Story 3.
+- The current per-post control is an inline Save to PostVault button that captures structured post text, author, source URL, and outbound links. The owner chose to keep the inline button; per-post screenshot capture from the same click is the remaining Story 3.
 - The data model stores items, outbound links, categories, notes, tags, tasks/reminders, OCR/AI metadata, and screenshot blobs separately in IndexedDB.
 - The dashboard includes the three local categories and user-editable multi-assignment; screenshot display already works for saved screenshots.
 - In the latest automated check, build and TypeScript checks passed, all 100 unit tests passed, and all 20 E2E steps passed against a mock LinkedIn feed. Authenticated live LinkedIn behavior is not verified.
@@ -123,8 +122,8 @@ Remaining decisions:
 2. **Library size/storage:** Settings shows storage used; should PostVault also warn when the browser profile approaches a storage limit?
 3. **Reminder expectation:** are browser notifications sufficient, or must reminders reach the owner when Chrome is closed?
 
-Settled for v1: one-click save from a floating icon on each feed post, personal use in Chrome, local automatic categories with owner-editable multiple assignments, and a pass/fail save-to-category-and-find walkthrough. The floating per-post save icon and per-post screenshot capture remain implementation stories; screenshot failure must not block saving structured content.
+Settled for v1: one-click save from the inline Save to PostVault button on each feed post, personal use in Chrome, local automatic categories with owner-editable multiple assignments, and a pass/fail save-to-category-and-find walkthrough. Per-post screenshot capture remains an implementation story; screenshot failure must not block saving structured content.
 
 ## 10. Suggested next planning step
 
-Complete Story 4: replace the inline per-post save button with a floating save icon on each LinkedIn feed post that captures that post when clicked. Then complete Story 3 so the same per-post save icon also attaches a screenshot cropped to the selected post, without losing the text-and-link save if image capture fails. Then run the owner walkthrough on a current LinkedIn page to verify the post boundary, screenshot crop, saved record, and dashboard result.
+Complete Story 3 so the inline per-post save button also attaches a screenshot cropped to the selected post, without losing the text-and-link save if image capture fails. Then run the owner walkthrough on a current LinkedIn page to verify the post boundary, screenshot crop, saved record, and dashboard result.

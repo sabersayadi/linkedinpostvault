@@ -16,17 +16,17 @@ risk: medium
 
 ## Description
 
-PostVault lets its owner save a LinkedIn post from a floating save icon on the post in the feed, preserve the post and its outbound links locally, and find it later in useful dashboard categories. This extends the current side-panel save flow and inline capture action with a floating per-post action and explicit multi-category organization.
+PostVault lets its owner save a LinkedIn post from an inline save action on the post in the feed, preserve the post and its outbound links locally, and find it later in useful dashboard categories. This extends the current side-panel save flow with an on-post action and explicit multi-category organization.
 
 ## Outcome
 
-The owner can save a LinkedIn post and its links from a floating icon on the post itself, then find it in automatically assigned or owner-edited dashboard categories.
+The owner can save a LinkedIn post and its links from an inline action on the post itself, then find it in automatically assigned or owner-edited dashboard categories.
 
 ## OKRs
 
 | ID | Measure | Baseline | Passable | Good | Excellent | How Measured | Owning Stories |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| OKR-1 | Owner completes a real LinkedIn save-to-category-and-find journey | Not verified against a current LinkedIn page | One real post is saved with its post and outbound links, automatically categorized, manually assigned to multiple categories, and found in the dashboard | Not set for personal use | Not set for personal use | Owner walkthrough in Chrome; inspect the saved record and dashboard category views | S1, S2, S4 |
+| OKR-1 | Owner completes a real LinkedIn save-to-category-and-find journey | Not verified against a current LinkedIn page | One real post is saved with its post and outbound links, automatically categorized, manually assigned to multiple categories, and found in the dashboard | Not set for personal use | Not set for personal use | Owner walkthrough in Chrome; inspect the saved record and dashboard category views | S1, S2 |
 
 ## Invariants
 
@@ -36,7 +36,7 @@ The owner can save a LinkedIn post and its links from a floating icon on the pos
 
 ## Requirements
 
-- **REQ-01 — Per-post save action:** WHEN the owner views a LinkedIn feed post in the current page, the extension shall display a floating save icon on that post as the per-post save action.
+- **REQ-01 — Per-post save action:** WHEN the owner views a LinkedIn post available in the current page, the extension shall display an inline save action on that post in the feed.
 - **REQ-02 — Full post text:** WHEN the owner activates the save action, the extension shall capture the full post text available on the page, including expanded text when LinkedIn makes it available.
 - **REQ-03 — Source URL:** WHEN the owner activates the save action, the extension shall capture the LinkedIn URL for that post.
 - **REQ-04 — Author:** WHEN the owner activates the save action, the extension shall capture the post author's available name.
@@ -59,16 +59,15 @@ The owner can save a LinkedIn post and its links from a floating icon on the pos
 | --- | --- | --- | --- | --- |
 | **S1 — Save a post from LinkedIn** | Save a post from its on-page action with its text, source URL, author, and outbound links in the local library. | REQ-01, REQ-02, REQ-03, REQ-04, REQ-05, REQ-06, REQ-07, REQ-08 | INV-01, INV-03 | OKR-1 |
 | **S2 — Categorize and find posts** | Automatically categorize saved posts, let the owner manage multiple assignments, and browse those categories in the dashboard. | REQ-09, REQ-10, REQ-11, REQ-12, REQ-13 | INV-01, INV-02 | OKR-1 |
-| **S4 — Show a floating per-post save icon** | Replace the built inline save button with a floating save icon on each detected LinkedIn feed post; clicking the icon saves that post. | REQ-01 | INV-01, INV-03 | OKR-1 |
-| **S3 — Capture the selected post screenshot** | Capture a crop of the selected post from the same floating save icon and attach it to the local item without losing structured data on image failure. | REQ-14, REQ-15, REQ-16 | INV-01, INV-03 | — |
+| **S3 — Capture the selected post screenshot** | Capture a crop of the selected post from the same inline save action and attach it to the local item without losing structured data on image failure. | REQ-14, REQ-15, REQ-16 | INV-01, INV-03 | — |
 
 ## Done when
 
-- In Chrome on a current LinkedIn page, the owner saves a post from its floating save icon and finds its full text, author, source URL, and available outbound URLs in PostVault (OKR-1; INV-01, INV-03).
-- A floating save icon appears on each LinkedIn feed post visible in the current page, including posts added after load, and clicking one saves that post rather than another post (REQ-01; INV-01, INV-03).
+- In Chrome on a current LinkedIn page, the owner saves a post from its inline save action in the feed and finds its full text, author, source URL, and available outbound URLs in PostVault (OKR-1; INV-01, INV-03).
+- An inline Save to PostVault button appears on each LinkedIn feed post visible in the current page, including posts added after load, and clicking one saves that post rather than another post (REQ-01; INV-01, INV-03).
 - The extension automatically assigns matching Learning, Action/Task, or Job Opportunity categories without an external AI provider (OKR-1; INV-02).
 - The owner can place one post in multiple categories, change those assignments, reload the app, and still find the post in each selected category (OKR-1; INV-01).
-- The same floating save icon attaches a screenshot crop of the selected post's visible bounds when capture succeeds; a screenshot failure never discards the saved text or links (REQ-14–REQ-16; INV-01).
+- The same inline save action attaches a screenshot crop of the selected post's visible bounds when capture succeeds; a screenshot failure never discards the saved text or links (REQ-14–REQ-16; INV-01).
 - Existing automated tests pass, and the real-page walkthrough verifies the save-to-dashboard journey.
 
 ## Boundaries
@@ -76,7 +75,7 @@ The owner can save a LinkedIn post and its links from a floating icon on the pos
 - Non-goal: Cloud sync, a PostVault account, or a public/commercial launch.
 - Non-goal: Posting, liking, messaging, or reading LinkedIn content outside the owner's current session.
 - Non-goal: Capturing a screenshot of the whole webpage or neighboring posts; the screenshot is limited to the selected post's visible bounds.
-- Non-goal: Keeping a second per-post save control; the floating icon replaces the current inline Save to PostVault button.
+- Non-goal: A floating save icon or second per-post save control; the inline Save to PostVault button remains the per-post action.
 - Non-goal: User-created or renamed categories in v1; the initial categories are Learning, Action/Task, and Job Opportunity.
 - Non-goal: Automatically creating an app task or reminder from the Action/Task category; it is a category label only in v1.
 - Touch point: Existing local library, search, tags, and item details — consumed by this epic; owner: this epic.
@@ -107,3 +106,4 @@ The owner can save a LinkedIn post and its links from a floating icon on the pos
 - Decision: 2026-12-24 — No separate UX design artifact is needed for Story 4; the owner specified the floating icon on each feed post and it reuses the existing save behavior.
 - Decision: 2026-12-24 — No separate UX design artifacts were required for Stories 1 and 2 in v1; the owner asked to build v1 without further questions using the existing dashboard and side-panel patterns.
 - Decision: 2026-12-24 — Story 1's inline-button live walkthrough is superseded by the floating-icon walkthrough in Story 4; Story 1's built result remains unchanged with OKR-1 not verified.
+- Decision: 2026-12-24 — The owner reversed the floating-icon direction and chose the built inline Save to PostVault button per feed post; Story 4 is dropped, REQ-01 is restored to the inline action, and Story 3 waits on Story 1 again.
