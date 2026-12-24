@@ -1,0 +1,532 @@
+/**
+ * PostVault service worker.
+ *
+ * Owns the background pipeline:
+ *   save -> reminder alarm -> on-device OCR (offscreen Tesseract) -> local tags
+ *        -> optional AI enrichment -> broadcast UI refresh.
+ *
+ * Screenshots, notes and items are stored in extension IndexedDB on this device.
+ */
+
+import type { OcrResponse } from './offscreen';
+import { enrichWithAi } from './lib/ai';
+import { getAllItems, getItem, getItemsByUrls, getScreenshot, mutateItem, saveItemWithScreenshot } from './lib/db';
+import { createItem, missingPostCaptureFields, POST_CAPTURE_FIELDS } from './lib/items';
+import { getSettings, isValidAiConfig } from './lib/settings';
+import { autoTagsForItem } from './lib/tags';
+import type { SavedItem } from './lib/types';
+import { canonicalizeLinkedInUrl, isLinkedInUrl, linkedInActivityUrn, truncate } from './lib/utils';
+
+const ALARM_PREFIX = 'postvault.reminder.';
+const NOTIFICATION_PREFIX = 'postvault.reminder.';
+
+// ---------------------------------------------------------------------------
+// Service worker wiring
+// ---------------------------------------------------------------------------
+
+function configureSidePanel(): void {
+  try {
+    // We open the side panel ourselves from action.onClicked. Calling sidePanel.open()
+    // synchronously inside that click is what keeps Chrome's activeTab grant alive;
+    // letting Chrome open the panel natively (openPanelOnActionClick: true) drops the
+    // grant, which makes chrome.tabs.captureVisibleTab fail with a permission error.
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => undefined);
+  } catch {
+    // Older Chromium without the sidePanel API — action click does nothing.
+  }
+}
+
+configureSidePanel();
+
+chrome.action.onClicked.addListener((tab) => {
+  // Must be invoked before any await so Chrome still sees the user gesture.
+  const opening = chrome.sidePanel.open({ windowId: tab.windowId });
+  void opening.catch((error) => console.error('[PostVault] could not open side panel', error));
+});
+
+chrome.runtime.onInstalled.addListener((details) => {
+  configureSidePanel();
+  void rescheduleAllReminders().catch((error) => console.error('[PostVault] reschedule failed', error));
+  if (details.reason === 'install') {
+    chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html?welcome=1') }).catch(() => undefined);
+  }
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  configureSidePanel();
+  void rescheduleAllReminders().catch((error) => console.error('[PostVault] reschedule failed', error));
+  void recoverPendingWork().catch((error) => console.error('[PostVault] recovery failed', error));
+});
+
+// Recover work if the service worker was killed mid-OCR or mid-AI request.
+void recoverPendingWork().catch((error) => console.error('[PostVault] recovery failed', error));
+
+// ---------------------------------------------------------------------------
+// Processing queue (serialised so Tesseract only handles one image at a time)
+// ---------------------------------------------------------------------------
+
+const queue: string[] = [];
+const queued = new Set<string>();
+let draining = false;
+
+function enqueueProcessing(id: string): void {
+  if (!queued.has(id)) {
+    queue.push(id);
+    queued.add(id);
+  }
+  void drainQueue();
+}
+
+async function drainQueue(): Promise<void> {
+  if (draining) return;
+  draining = true;
+  try {
+    while (queue.length > 0) {
+      const id = queue.shift() as string;
+      queued.delete(id);
+      try {
+        await processItem(id);
+      } catch (error) {
+        console.error('[PostVault] processing failed for', id, error);
+      }
+    }
+  } finally {
+    draining = false;
+    if (queue.length > 0) void drainQueue();
+  }
+}
+
+let creatingOffscreen: Promise<void> | null = null;
+
+async function ensureOffscreenDocument(): Promise<void> {
+  const url = chrome.runtime.getURL('offscreen.html');
+  const existing = await chrome.runtime.getContexts({
+    contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+    documentUrls: [url],
+  });
+  if (existing.length > 0) return;
+  if (!creatingOffscreen) {
+    creatingOffscreen = chrome.offscreen
+      .createDocument({
+        url: 'offscreen.html',
+        reasons: [chrome.offscreen.Reason.WORKERS, chrome.offscreen.Reason.BLOBS],
+        justification: 'Runs on-device Tesseract OCR in a Web Worker to index saved screenshots. No data leaves the device.',
+      })
+      .catch((error: unknown) => {
+        if (!/single offscreen|already exists|Only a single/i.test(String(error))) throw error;
+      })
+      .finally(() => {
+        creatingOffscreen = null;
+      });
+  }
+  await creatingOffscreen;
+}
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  const buffer = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < buffer.length; i += chunkSize) {
+    const chunk = buffer.subarray(i, Math.min(i + chunkSize, buffer.length));
+    let part = '';
+    for (let j = 0; j < chunk.length; j += 1) part += String.fromCharCode(chunk[j]);
+    binary += part;
+  }
+  return `data:${blob.type || 'image/jpeg'};base64,${btoa(binary)}`;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function runOcrForItem(item: SavedItem): Promise<void> {
+  const id = item.id;
+  await mutateItem(id, (current) => ({
+    ...current,
+    ocr: { ...current.ocr, status: 'processing', error: undefined },
+  }));
+  broadcastChange(id);
+
+  let response: OcrResponse | undefined;
+  try {
+    await ensureOffscreenDocument();
+    response = (await chrome.runtime.sendMessage({ target: 'offscreen', type: 'OCR', id })) as OcrResponse | undefined;
+  } catch (error) {
+    response = { ok: false, error: errorMessage(error) };
+  }
+
+  if (response?.ok) {
+    const text = response.text ?? '';
+    await mutateItem(id, (current) => {
+      const next: SavedItem = {
+        ...current,
+        ocr: {
+          status: 'done',
+          text,
+          confidence: response?.confidence,
+          processedAt: Date.now(),
+          engine: response?.engine ?? 'tesseract.js (on-device)',
+        },
+      };
+      next.autoTags = autoTagsForItem(next);
+      return next;
+    });
+  } else {
+    await mutateItem(id, (current) => ({
+      ...current,
+      ocr: {
+        ...current.ocr,
+        status: 'error',
+        processedAt: Date.now(),
+        error: response?.error || 'On-device OCR could not read this screenshot.',
+      },
+    }));
+  }
+  broadcastChange(id);
+}
+
+async function runAiForItem(item: SavedItem): Promise<void> {
+  const id = item.id;
+  const settings = await getSettings();
+  if (!isValidAiConfig(settings)) {
+    // If the settings were turned off while a job was queued, don't leave a spinner forever.
+    await mutateItem(id, (current) =>
+      current.ai.status === 'processing' ? { ...current, ai: { ...current.ai, status: 'idle', error: undefined } } : undefined,
+    );
+    broadcastChange(id);
+    return;
+  }
+
+  await mutateItem(id, (current) => ({
+    ...current,
+    ai: { ...current.ai, status: 'processing', error: undefined },
+  }));
+  broadcastChange(id);
+
+  try {
+    let imageDataUrl: string | null = null;
+    if (item.hasScreenshot && settings.aiVision) {
+      const record = await getScreenshot(id);
+      if (record?.blob) imageDataUrl = await blobToDataUrl(record.blob);
+    }
+    const enrichment = await enrichWithAi(item, settings, imageDataUrl);
+    await mutateItem(id, (current) => ({
+      ...current,
+      aiTags: enrichment.tags,
+      ai: {
+        status: 'done',
+        summary: enrichment.summary || undefined,
+        model: enrichment.model,
+        processedAt: Date.now(),
+      },
+    }));
+  } catch (error) {
+    await mutateItem(id, (current) => ({
+      ...current,
+      ai: { ...current.ai, status: 'error', error: errorMessage(error).slice(0, 400), processedAt: Date.now() },
+    }));
+  }
+  broadcastChange(id);
+}
+
+async function processItem(id: string): Promise<void> {
+  let item = await getItem(id);
+  if (!item) return;
+
+  // 1. OCR screenshots that haven't been successfully read yet.
+  if (item.hasScreenshot && item.ocr.status !== 'done') {
+    await runOcrForItem(item);
+    item = await getItem(id);
+    if (!item) return;
+  }
+
+  // 2. Optional AI summary + tags.
+  await runAiForItem(item);
+}
+
+async function recoverPendingWork(): Promise<void> {
+  const items = await getAllItems();
+  const settings = await getSettings();
+  for (const item of items) {
+    const ocrStuck = item.hasScreenshot && (item.ocr.status === 'pending' || item.ocr.status === 'processing');
+    const aiStuck = item.ai.status === 'processing';
+    if (ocrStuck || (aiStuck && isValidAiConfig(settings))) enqueueProcessing(item.id);
+  }
+}
+
+function broadcastChange(id: string): void {
+  try {
+    const maybePromise = chrome.runtime.sendMessage({ type: 'ITEM_CHANGED', id }) as unknown as Promise<unknown> | undefined;
+    if (maybePromise && typeof maybePromise.catch === 'function') maybePromise.catch(() => undefined);
+  } catch {
+    // No UI is listening.
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reminders & notifications
+// ---------------------------------------------------------------------------
+
+async function syncReminder(item: SavedItem): Promise<void> {
+  const alarmName = `${ALARM_PREFIX}${item.id}`;
+  await chrome.alarms.clear(alarmName);
+  const now = Date.now();
+  if (item.reminderAt && !item.reminderNotifiedAt && item.reminderAt > now) {
+    await chrome.alarms.create(alarmName, { when: item.reminderAt });
+  }
+}
+
+async function rescheduleAllReminders(): Promise<void> {
+  const [items, alarms] = await Promise.all([getAllItems(), chrome.alarms.getAll()]);
+  await Promise.all(alarms.filter((alarm) => alarm.name.startsWith(ALARM_PREFIX)).map((alarm) => chrome.alarms.clear(alarm.name)));
+  const now = Date.now();
+  for (const item of items) {
+    if (item.reminderAt && !item.reminderNotifiedAt && item.reminderAt > now) {
+      await chrome.alarms.create(`${ALARM_PREFIX}${item.id}`, { when: item.reminderAt }).catch((error) => {
+        console.error('[PostVault] could not schedule reminder', item.id, error);
+      });
+    }
+  }
+}
+
+async function openDashboardForItem(id?: string): Promise<void> {
+  const suffix = id ? `?item=${encodeURIComponent(id)}` : '';
+  await chrome.tabs.create({ url: chrome.runtime.getURL(`dashboard.html${suffix}`) });
+}
+
+function reminderNotificationId(itemId: string): string {
+  return `${NOTIFICATION_PREFIX}${itemId}`;
+}
+
+async function fireReminder(id: string): Promise<void> {
+  const item = await getItem(id);
+  if (!item || !item.reminderAt || item.reminderNotifiedAt) return;
+  if (item.reminderAt > Date.now() + 1500) {
+    // The reminder was pushed back after the alarm fired; schedule the new time.
+    await syncReminder(item);
+    return;
+  }
+
+  await mutateItem(id, (current) => ({ ...current, reminderNotifiedAt: Date.now() }));
+  broadcastChange(id);
+
+  const taskTitle = item.task?.title?.trim();
+  const title = taskTitle ? `Reminder: ${taskTitle}` : `Reminder: ${item.author.name}`;
+  const bits: string[] = [];
+  if (taskTitle) bits.push(`Post by ${item.author.name}`);
+  if (item.note.trim()) bits.push(`“${item.note.trim()}”`);
+  else if (item.comment.trim()) bits.push(`“${item.comment.trim()}”`);
+  else if (item.text.trim()) bits.push(item.text.trim());
+  else bits.push('A post you saved is waiting for you.');
+  const buttons: chrome.notifications.NotificationButton[] = [{ title: 'Open in PostVault' }];
+  if (item.task?.title && !item.task.done) buttons.push({ title: 'Mark task done' });
+
+  try {
+    await chrome.notifications.create(reminderNotificationId(id), {
+      type: 'basic',
+      iconUrl: chrome.runtime.getURL('icons/icon128.png'),
+      title: truncate(title, 80),
+      message: truncate(bits.join(' — '), 200),
+      contextMessage: 'PostVault · saved on this device',
+      buttons,
+      priority: 2,
+    });
+  } catch (error) {
+    console.error('[PostVault] notification failed', error);
+  }
+}
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (!alarm.name.startsWith(ALARM_PREFIX)) return;
+  const id = alarm.name.slice(ALARM_PREFIX.length);
+  void fireReminder(id).catch((error) => console.error('[PostVault] reminder failed', error));
+});
+
+chrome.notifications.onClicked.addListener((notificationId) => {
+  if (!notificationId.startsWith(NOTIFICATION_PREFIX)) return;
+  const id = notificationId.slice(NOTIFICATION_PREFIX.length);
+  void chrome.notifications.clear(notificationId).catch(() => undefined);
+  void openDashboardForItem(id).catch((error) => console.error('[PostVault] open dashboard failed', error));
+});
+
+chrome.notifications.onButtonClicked.addListener((notificationId, buttonIndex) => {
+  if (!notificationId.startsWith(NOTIFICATION_PREFIX)) return;
+  const id = notificationId.slice(NOTIFICATION_PREFIX.length);
+  void chrome.notifications.clear(notificationId).catch(() => undefined);
+  if (buttonIndex === 1) {
+    // "Mark task done"
+    void mutateItem(id, (current) => {
+      if (!current.task) return undefined;
+      return {
+        ...current,
+        task: { ...current.task, done: true, completedAt: Date.now() },
+        updatedAt: Date.now(),
+      };
+    })
+      .then(() => broadcastChange(id))
+      .catch((error) => console.error('[PostVault] mark done failed', error));
+    return;
+  }
+  void openDashboardForItem(id).catch((error) => console.error('[PostVault] open dashboard failed', error));
+});
+
+chrome.notifications.onClosed.addListener(() => undefined);
+
+// ---------------------------------------------------------------------------
+// Runtime messages from extension pages
+// ---------------------------------------------------------------------------
+
+function respondAsync(promise: Promise<unknown>, sendResponse: (response?: unknown) => void): true {
+  promise
+    .then((result) => sendResponse(result ?? { ok: true }))
+    .catch((error) => sendResponse({ ok: false, error: errorMessage(error) }));
+  return true;
+}
+
+chrome.runtime.onMessage.addListener((
+  message:
+    | {
+        type?: string;
+        target?: string;
+        id?: string;
+        url?: string;
+        reprocess?: boolean;
+        post?: {
+          postUrn?: unknown;
+          sourceUrl?: unknown;
+          authorName?: unknown;
+          authorHeadline?: unknown;
+          authorProfileUrl?: unknown;
+          text?: unknown;
+          links?: unknown;
+        };
+      }
+    | undefined,
+  sender,
+  sendResponse,
+) => {
+  if (!message || typeof message.type !== 'string') return undefined;
+  if (message.target === 'offscreen') return undefined;
+
+  switch (message.type) {
+    case 'SAVE_POST_FROM_PAGE': {
+      const pageUrl = sender.tab?.url ?? sender.url ?? '';
+      if (!isLinkedInUrl(pageUrl) || !message.post) {
+        sendResponse({ ok: false, error: 'Open a LinkedIn post in the current tab before saving.' });
+        return undefined;
+      }
+      return respondAsync(
+        (async () => {
+          const captured = message.post ?? {};
+          const candidateUrl = typeof captured.sourceUrl === 'string' ? captured.sourceUrl.trim() : '';
+          const sourceUrl =
+            isLinkedInUrl(candidateUrl) && /\/(feed\/update|posts)\//i.test(candidateUrl)
+              ? canonicalizeLinkedInUrl(candidateUrl)
+              : '';
+          const postUrn = linkedInActivityUrn(typeof captured.postUrn === 'string' ? captured.postUrn : undefined);
+          const authorName = typeof captured.authorName === 'string' ? captured.authorName.trim().slice(0, 120) : '';
+          const authorHeadline = typeof captured.authorHeadline === 'string' ? captured.authorHeadline.trim().slice(0, 160) : '';
+          const authorProfileUrl = typeof captured.authorProfileUrl === 'string' && isLinkedInUrl(captured.authorProfileUrl) ? captured.authorProfileUrl : undefined;
+          const text = typeof captured.text === 'string' ? captured.text.trim().slice(0, 20_000) : '';
+          const links = Array.isArray(captured.links) ? captured.links.filter((link): link is string => typeof link === 'string').slice(0, 40) : [];
+          const item = createItem({
+            url: sourceUrl,
+            postUrn,
+            links,
+            author: { name: authorName || undefined, headline: authorHeadline || undefined, profileUrl: authorProfileUrl },
+            text,
+          });
+          const missingFields = missingPostCaptureFields({ text, url: sourceUrl, authorName, links: item.links });
+          if (missingFields.length === POST_CAPTURE_FIELDS.length) {
+            return { ok: false, error: 'No post text, source URL, author, or outbound link was available. Nothing was saved.', missingFields };
+          }
+          if (sourceUrl) {
+            const existing = await getItemsByUrls([sourceUrl]);
+            if (existing[sourceUrl]) return { ok: true, alreadySaved: true, id: existing[sourceUrl], missingFields };
+          }
+          await saveItemWithScreenshot(item);
+          // Inline capture is local-only: don't enqueue the optional external AI pipeline.
+          broadcastChange(item.id);
+          return { ok: true, id: item.id, missingFields };
+        })(),
+        sendResponse,
+      );
+    }
+
+    case 'ITEM_CREATED': {
+      const id = message.id;
+      if (!id) return undefined;
+      return respondAsync(
+        (async () => {
+          const item = await getItem(id);
+          if (!item) return { ok: false, error: 'Item not found.' };
+          await syncReminder(item);
+          const settings = await getSettings();
+          const needsOcr = item.hasScreenshot && item.ocr.status !== 'done';
+          const needsAi = isValidAiConfig(settings);
+          if (needsOcr || needsAi || message.reprocess) enqueueProcessing(id);
+          return { ok: true };
+        })(),
+        sendResponse,
+      );
+    }
+
+    case 'ITEM_UPDATED': {
+      const id = message.id;
+      if (!id) return undefined;
+      return respondAsync(
+        (async () => {
+          const item = await getItem(id);
+          if (item) await syncReminder(item);
+          if (message.reprocess) enqueueProcessing(id);
+          return { ok: true };
+        })(),
+        sendResponse,
+      );
+    }
+
+    case 'ITEM_DELETED': {
+      const id = message.id;
+      if (!id) return undefined;
+      return respondAsync(
+        (async () => {
+          await chrome.alarms.clear(`${ALARM_PREFIX}${id}`);
+          await syncReminder((await getItem(id)) ?? ({ id, reminderAt: null } as unknown as SavedItem));
+          return { ok: true };
+        })(),
+        sendResponse,
+      );
+    }
+
+    case 'RESCHEDULE_REMINDERS':
+      return respondAsync(
+        (async () => {
+          await rescheduleAllReminders();
+          return { ok: true };
+        })(),
+        sendResponse,
+      );
+
+    case 'RETRY_PROCESSING': {
+      const id = message.id;
+      if (!id) return undefined;
+      return respondAsync(
+        (async () => {
+          enqueueProcessing(id);
+          return { ok: true };
+        })(),
+        sendResponse,
+      );
+    }
+
+    case 'OPEN_DASHBOARD': {
+      const url = message.url && /^dashboard\.html/.test(message.url) ? chrome.runtime.getURL(message.url) : chrome.runtime.getURL('dashboard.html');
+      void chrome.tabs.create({ url }).catch((error) => console.error('[PostVault] open dashboard failed', error));
+      sendResponse({ ok: true });
+      return undefined;
+    }
+
+    default:
+      return undefined;
+  }
+});

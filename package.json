@@ -1,0 +1,35 @@
+{
+  "name": "postvault",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "PostVault — a local-first Chrome extension that turns LinkedIn posts into a searchable, auto-tagged library.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:debug": "node scripts/build.mjs --debug --sourcemap",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "node tests/e2e.mjs",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource/instrument-serif": "^5.3.1",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^31.3.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

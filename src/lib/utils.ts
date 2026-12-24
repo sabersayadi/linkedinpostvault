@@ -1,0 +1,250 @@
+export function uid(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function cx(...parts: Array<string | false | null | undefined>): string {
+  return parts.filter(Boolean).join(' ');
+}
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+export function truncate(text: string, max: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
+export function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'in';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+const AVATAR_PALETTES = [
+  ['#1e3a8a', '#3b82f6'],
+  ['#4c1d95', '#8b5cf6'],
+  ['#064e3b', '#10b981'],
+  ['#7c2d12', '#f97316'],
+  ['#831843', '#ec4899'],
+  ['#164e63', '#06b6d4'],
+  ['#3f3f46', '#a1a1aa'],
+  ['#713f12', '#eab308'],
+  ['#1e293b', '#64748b'],
+];
+
+export function avatarGradient(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  const [a, b] = AVATAR_PALETTES[hash % AVATAR_PALETTES.length];
+  return `linear-gradient(135deg, ${a}, ${b})`;
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+export function startOfDay(ts: number): number {
+  const d = new Date(ts);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function dayDiff(ts: number, now: number): number {
+  return Math.round((startOfDay(ts) - startOfDay(now)) / DAY);
+}
+
+export function formatRelativeTime(ts: number, now = Date.now()): string {
+  const diff = now - ts;
+  if (diff < 45_000) return 'Just now';
+  if (diff < 3_600_000) return `${Math.max(1, Math.round(diff / 60_000))}m ago`;
+  if (diff < 86_400_000) return `${Math.max(1, Math.round(diff / 3_600_000))}h ago`;
+  const days = dayDiff(ts, now);
+  if (days === -1) return 'Yesterday';
+  if (days < -1 && days > -7) return `${-days}d ago`;
+  const d = new Date(ts);
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+}
+
+export function formatTime(ts: number): string {
+  return new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+export function formatDateTime(ts: number, now = Date.now()): string {
+  const diff = dayDiff(ts, now);
+  const time = formatTime(ts);
+  if (diff === 0) return `Today, ${time}`;
+  if (diff === 1) return `Tomorrow, ${time}`;
+  if (diff === -1) return `Yesterday, ${time}`;
+  const d = new Date(ts);
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  const date = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+  return `${date}, ${time}`;
+}
+
+export function formatDueDate(ts: number, now = Date.now()): string {
+  const diff = dayDiff(ts, now);
+  if (diff < 0) {
+    const d = new Date(ts);
+    return `Overdue · ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  }
+  if (diff === 0) return 'Due today';
+  if (diff === 1) return 'Due tomorrow';
+  return `Due ${new Date(ts).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`;
+}
+
+export function formatLongDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** Value for <input type="datetime-local"> in the user's local timezone. */
+export function toDatetimeLocal(ts: number | null | undefined): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function fromDatetimeLocal(value: string): number | null {
+  if (!value) return null;
+  const ts = new Date(value).getTime();
+  return Number.isFinite(ts) ? ts : null;
+}
+
+export function toDateInput(ts: number | null | undefined): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Date-only values are stored at 5pm local time so "due today" stays true all day. */
+export function fromDateInput(value: string): number | null {
+  if (!value) return null;
+  const [y, m, d] = value.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d, 17, 0, 0, 0).getTime();
+}
+
+/** Tomorrow at 9:00 local time. */
+export function tomorrowMorning(now = Date.now()): number {
+  const d = new Date(now);
+  d.setDate(d.getDate() + 1);
+  d.setHours(9, 0, 0, 0);
+  return d.getTime();
+}
+
+/** Next Monday at 9:00 local time (or this Monday if it's still ahead). */
+export function nextMondayMorning(now = Date.now()): number {
+  const d = new Date(now);
+  const day = d.getDay();
+  let delta = (8 - day) % 7;
+  if (delta === 0) delta = 7;
+  d.setDate(d.getDate() + delta);
+  d.setHours(9, 0, 0, 0);
+  return d.getTime();
+}
+
+export function todayAt(hour: number, now = Date.now()): number {
+  const d = new Date(now);
+  d.setHours(hour, 0, 0, 0);
+  return d.getTime();
+}
+
+/** First sentence or two, trimmed for previews. */
+export function localSummary(text: string, max = 190): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (clean.length <= max) return clean;
+  const sentences = clean.match(/[^.!?]+[.!?]+/g) ?? [];
+  let out = '';
+  for (const sentence of sentences) {
+    if ((out + sentence).length > max) break;
+    out += sentence;
+  }
+  if (out.trim().length >= 60) return out.trim();
+  return truncate(clean, max);
+}
+
+export function canonicalizeLinkedInUrl(raw: string): string {
+  try {
+    const url = new URL(raw, 'https://www.linkedin.com');
+    if (!/(^|\.)linkedin\.com$/i.test(url.hostname)) return raw;
+    if (url.pathname.startsWith('/feed/update/')) {
+      const match = url.pathname.match(/\/feed\/update\/(urn:li:[^/]+)/);
+      if (match) return `https://www.linkedin.com/feed/update/${match[1]}/`;
+    }
+    return `${url.origin}${url.pathname}${url.pathname.endsWith('/') ? '' : '/'}`;
+  } catch {
+    return raw;
+  }
+}
+
+export function isLinkedInUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const url = new URL(raw);
+    return /(^|\.)linkedin\.com$/i.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function linkedInActivityUrn(raw: string | undefined | null): string | undefined {
+  if (!raw) return undefined;
+  const match = raw.match(/urn:li:(?:activity|share|ugcPost):\d+/);
+  return match?.[0];
+}
+
+export function sentenceCase(value: string): string {
+  if (!value) return value;
+  return value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+export function debounce<Args extends unknown[]>(fn: (...args: Args) => void, wait: number): (...args: Args) => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return (...args: Args) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), wait);
+  };
+}
+
+/** Read a Blob as a base64 data URL. Works in browsers, extension workers and Node 18+. */
+export async function readFileAsDataUrl(blob: Blob): Promise<string> {
+  const buffer = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < buffer.length; i += chunkSize) {
+    const chunk = buffer.subarray(i, Math.min(i + chunkSize, buffer.length));
+    let part = '';
+    for (let j = 0; j < chunk.length; j += 1) part += String.fromCharCode(chunk[j]);
+    binary += part;
+  }
+  return `data:${blob.type || 'application/octet-stream'};base64,${btoa(binary)}`;
+}
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const [head, body] = dataUrl.split(',');
+  const mime = /data:([^;]+)/.exec(head)?.[1] ?? 'application/octet-stream';
+  const binary = atob(body ?? '');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+export function greeting(now = Date.now()): string {
+  const hour = new Date(now).getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}

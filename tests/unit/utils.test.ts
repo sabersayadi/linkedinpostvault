@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+import { originPatternForUrl, isValidAiConfig } from '../../src/lib/settings';
+import { DEFAULT_SETTINGS } from '../../src/lib/types';
+import {
+  canonicalizeLinkedInUrl,
+  dataUrlToBlob,
+  formatDateTime,
+  formatDueDate,
+  formatRelativeTime,
+  fromDateInput,
+  fromDatetimeLocal,
+  initials,
+  isLinkedInUrl,
+  linkedInActivityUrn,
+  nextMondayMorning,
+  toDateInput,
+  toDatetimeLocal,
+  tomorrowMorning,
+  truncate,
+} from '../../src/lib/utils';
+import { NOW } from './helpers';
+
+describe('linkedin url helpers', () => {
+  it('canonicalises feed update URLs', () => {
+    expect(canonicalizeLinkedInUrl('https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345678?foo=bar')).toBe(
+      'https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345678/',
+    );
+    expect(canonicalizeLinkedInUrl('https://www.linkedin.com/posts/maya-chen_pricing-activity-7123-abc')).toBe(
+      'https://www.linkedin.com/posts/maya-chen_pricing-activity-7123-abc/',
+    );
+    expect(canonicalizeLinkedInUrl('https://example.com/x')).toBe('https://example.com/x');
+  });
+
+  it('detects linkedin domains', () => {
+    expect(isLinkedInUrl('https://www.linkedin.com/feed/')).toBe(true);
+    expect(isLinkedInUrl('https://linkedin.com/')).toBe(true);
+    expect(isLinkedInUrl('https://notlinkedin.com/')).toBe(false);
+    expect(isLinkedInUrl('chrome://extensions')).toBe(false);
+    expect(isLinkedInUrl(undefined)).toBe(false);
+  });
+
+  it('extracts activity urns', () => {
+    expect(linkedInActivityUrn('urn:li:activity:7123456789012345678')).toBe('urn:li:activity:7123456789012345678');
+    expect(linkedInActivityUrn('urn:li:share:7123')).toBe('urn:li:share:7123');
+    expect(linkedInActivityUrn('urn:li:fsd_profile:123')).toBeUndefined();
+    expect(linkedInActivityUrn(null)).toBeUndefined();
+  });
+});
+
+describe('formatting helpers', () => {
+  it('truncates on word boundaries', () => {
+    expect(truncate('short text', 40)).toBe('short text');
+    // Prefers cutting at the last word boundary instead of splitting "fox".
+    expect(truncate('The quick brown fox jumps over the lazy dog', 20)).toBe('The quick brown…');
+    expect(truncate('supercalifragilisticexpialidocious', 10)).toBe('supercali…');
+  });
+
+  it('computes initials', () => {
+    expect(initials('Maya Chen')).toBe('MC');
+    expect(initials('Daniel Okafor Smith')).toBe('DS');
+    expect(initials('Priya')).toBe('PR');
+    expect(initials('   ')).toBe('in');
+  });
+
+  it('formats relative times', () => {
+    expect(formatRelativeTime(NOW - 10_000, NOW)).toBe('Just now');
+    expect(formatRelativeTime(NOW - 5 * 60_000, NOW)).toBe('5m ago');
+    expect(formatRelativeTime(NOW - 3 * 3_600_000, NOW)).toBe('3h ago');
+    expect(formatRelativeTime(NOW - 26 * 3_600_000, NOW)).toBe('Yesterday');
+    expect(formatRelativeTime(NOW - 3 * 86_400_000, NOW)).toBe('3d ago');
+  });
+
+  it('formats due dates and datetimes relative to today', () => {
+    expect(formatDueDate(NOW - 2 * 86_400_000, NOW)).toMatch(/^Overdue ·/);
+    expect(formatDueDate(NOW, NOW)).toBe('Due today');
+    expect(formatDueDate(NOW + 86_400_000, NOW)).toBe('Due tomorrow');
+    expect(formatDueDate(NOW + 5 * 86_400_000, NOW)).toMatch(/^Due [A-Z][a-z]{2},/);
+    expect(formatDateTime(NOW, NOW)).toMatch(/^Today, /);
+    expect(formatDateTime(NOW + 86_400_000, NOW)).toMatch(/^Tomorrow, /);
+    expect(formatDateTime(NOW - 86_400_000, NOW)).toMatch(/^Yesterday, /);
+  });
+});
+
+describe('date input helpers', () => {
+  it('round-trips datetime-local values', () => {
+    const ts = new Date(2026, 5, 18, 9, 30, 0, 0).getTime();
+    const value = toDatetimeLocal(ts);
+    expect(value).toBe('2026-06-18T09:30');
+    expect(fromDatetimeLocal(value)).toBe(ts);
+    expect(fromDatetimeLocal('')).toBeNull();
+    expect(fromDatetimeLocal('garbage')).toBeNull();
+    expect(toDatetimeLocal(null)).toBe('');
+  });
+
+  it('stores date-only values at 5pm local time and round-trips them', () => {
+    const ts = fromDateInput('2026-06-20')!;
+    expect(new Date(ts).getHours()).toBe(17);
+    expect(toDateInput(ts)).toBe('2026-06-20');
+    expect(fromDateInput('')).toBeNull();
+    expect(toDateInput(undefined)).toBe('');
+  });
+
+  it('computes quick reminder presets', () => {
+    const tomorrow = new Date(tomorrowMorning(NOW));
+    expect(tomorrow.getDate()).toBe(new Date(NOW).getDate() + 1);
+    expect(tomorrow.getHours()).toBe(9);
+    expect(tomorrow.getMinutes()).toBe(0);
+    const monday = new Date(nextMondayMorning(NOW));
+    expect(monday.getDay()).toBe(1);
+    expect(monday.getHours()).toBe(9);
+    expect(monday.getTime()).toBeGreaterThan(NOW);
+    // From a Monday, "next Monday" means the following week.
+    const onMonday = new Date(2026, 5, 15, 12, 0, 0).getTime();
+    expect(new Date(nextMondayMorning(onMonday)).getDate()).toBe(22);
+  });
+});
+
+describe('ai settings helpers', () => {
+  it('derives origin match patterns from base urls', () => {
+    expect(originPatternForUrl('https://api.openai.com/v1')).toBe('https://api.openai.com/*');
+    expect(originPatternForUrl('http://localhost:11434/v1/')).toBe('http://localhost:11434/*');
+    expect(originPatternForUrl('not a url')).toBeNull();
+    expect(originPatternForUrl('ftp://example.com')).toBeNull();
+  });
+
+  it('validates AI config', () => {
+    const base = { ...DEFAULT_SETTINGS, aiEnabled: true, aiApiKey: 'sk-x', aiModel: 'm', aiBaseUrl: 'https://api.example.com/v1' };
+    expect(isValidAiConfig(base)).toBe(true);
+    expect(isValidAiConfig({ ...base, aiEnabled: false })).toBe(false);
+    expect(isValidAiConfig({ ...base, aiApiKey: '  ' })).toBe(false);
+    expect(isValidAiConfig({ ...base, aiModel: '' })).toBe(false);
+    expect(isValidAiConfig({ ...base, aiBaseUrl: 'nonsense' })).toBe(false);
+  });
+});
+
+describe('data urls', () => {
+  it('decodes a data url to a typed blob', async () => {
+    const blob = dataUrlToBlob('data:text/plain;base64,aGVsbG8=');
+    expect(blob.type).toBe('text/plain');
+    expect(await blob.text()).toBe('hello');
+  });
+});
