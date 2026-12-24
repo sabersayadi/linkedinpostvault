@@ -1110,22 +1110,56 @@ async function main() {
         await sleep(250);
         assertEqual((await readDb(dashboard)).items.length, 4, 'empty capture does not create an item');
 
-        // Live LinkedIn variants may expose the activity only through a prefixed id
-        // (for example "feed-header-urn:li:activity:...-0") and hashed class names.
+      });
+
+      await step('Live LinkedIn header/text-box extraction handles multiple posts and missing fields', async () => {
         await linkedinPage.evaluate(() => {
           const wrapper = document.createElement('div');
           wrapper.id = 'live-style-wrapper';
           wrapper.innerHTML = `
-            <div data-view-name="feed-full-update">
-              <div id="feed-header-urn:li:activity:7410000000000000005-0">
-                <a href="https://www.linkedin.com/in/diana-karyan/">Diana Karyan</a>
+            <div class="live-post" data-live-post="1">
+              <div class="dynamic-branch componentkey-abc123">
+                <div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298306-0"><a href="https://www.linkedin.com/in/diana-karyan/">Diana Karyan</a></div>
               </div>
-              <p>Live-style post text that has no legacy LinkedIn class names.</p>
+              <div class="dynamic-body"><div><div><div data-testid="expandable-text-box">First line of Diana's post
+1. Item one
+2. Item two</div></div></div></div>
+            </div>
+            <div class="live-post" data-live-post="2">
+              <div class="dynamic-branch"><div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298307-0">Second Author</div></div>
+              <div class="dynamic-body"><div><div data-testid="expandable-text-box">Second post long text that must stay with the second author.
+It has multiple lines and belongs to activity 307 ...see more</div></div></div>
+            </div>
+            <div class="live-post" data-live-post="3">
+              <div class="dynamic-branch"><div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298308-0">No Text Author</div></div>
+              <div class="dynamic-body"><div>No expandable text box here</div></div>
+            </div>
+            <div class="live-post" data-live-post="4">
+              <div class="dynamic-branch"><div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298309-0"></div></div>
+              <div class="dynamic-body"><div data-testid="expandable-text-box">Text only post with no author in its header.</div></div>
             </div>`;
           document.querySelector('main')?.append(wrapper);
         });
-        const livePost = linkedinPage.locator('#live-style-wrapper [data-view-name="feed-full-update"]');
-        await pollUntil(() => livePost.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))), 'inline action appears on live-style prefixed-id post');
+        const livePosts = linkedinPage.locator('#live-style-wrapper .live-post');
+        await pollUntil(async () => {
+          const states = await livePosts.evaluateAll((els) => els.map((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))));
+          return states.length === 4 && states.every(Boolean);
+        }, 'each live-style post gets its own save button');
+        await pollUntil(async () => {
+          // Each post owns exactly one action, and no action leaks into another post.
+          const counts = await linkedinPage.evaluate(() => Array.from(document.querySelectorAll('#live-style-wrapper .live-post')).map((el) => el.querySelectorAll('[data-postvault-ui]').length));
+          return counts.length === 4 && counts.every((count) => count === 1);
+        }, 'live-style posts have no duplicate save actions');
+
+        const secondLive = livePosts.nth(1);
+        await secondLive.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
+        await pollUntil(async () => (await readDb(dashboard)).items.length === 5, 'live-style post is persisted locally');
+        const db = await readDb(dashboard);
+        const liveItem = db.items.find((item) => item.postUrn === 'urn:li:activity:7541166864115298307');
+        assert(liveItem, 'live-style extraction stores the header activity URN');
+        assertEqual(liveItem.author.name, 'Second Author', 'live-style extraction associates the header author');
+        assert(liveItem.text.includes('Second post long text') && !liveItem.text.includes("Diana's post"), 'live-style extraction keeps text with its own post');
+        assertEqual(liveItem.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7541166864115298307/', 'live-style extraction builds source URL from activity ID');
         await linkedinPage.evaluate(() => document.getElementById('live-style-wrapper')?.remove());
       });
 

@@ -21,7 +21,20 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
   if (w[GLOBAL_FLAG]) return;
   w[GLOBAL_FLAG] = true;
 
+  const FEED_HEADER_SELECTOR = [
+    '[data-sdui-anchor-id^="feed-header-urn:li:activity:"]',
+    '[data-sdui-anchor-id*="urn:li:activity:"]',
+    '[data-sdui-anchor-id*="urn:li:share:"]',
+    '[data-sdui-anchor-id*="urn:li:ugcPost:"]',
+  ].join(',');
+
+  const POST_TEXT_SELECTOR = '[data-testid="expandable-text-box"]';
+
+  const CALLBACK_EXCLUSION_SELECTOR =
+    '.comments-comment-item, .comments-comment-box, [class*="comments-comment"], [data-postvault-ui]';
+
   const POST_SELECTOR = [
+    FEED_HEADER_SELECTOR,
     // LinkedIn has used several attribute shapes for the activity URN, including
     // prefixed ids such as "feed-header-urn:li:activity:...". Match the URN as a
     // substring wherever it appears, then promote the hit to its post card.
@@ -116,8 +129,54 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     '[role="article"][data-urn*="urn:li:"]',
   ].join(',');
 
-  /** Climb from a URN-bearing header or link to the card that owns that URN. */
+  const URN_NODE_SELECTOR = [
+    '[data-urn*="urn:li:"]',
+    '[data-id*="urn:li:"]',
+    '[id*="urn:li:"]',
+    '[data-sdui-anchor-id*="urn:li:"]',
+    'a[href*="/feed/update/urn:li:"]',
+  ].join(',');
+
+  /** Collect distinct activity URNs owned by a subtree (used to avoid crossing into another post). */
+  function urnsIn(root: Element): Set<string> {
+    const urns = new Set<string>();
+    for (const node of Array.from(root.querySelectorAll(URN_NODE_SELECTOR))) {
+      const urn = urnFromAttributes(node);
+      if (urn) urns.add(urn);
+    }
+    return urns;
+  }
+
+  /**
+   * Live LinkedIn wraps each post's header in a feed-header anchor but places the
+   * expandable text box several ancestors above it. Climb from the header until the
+   * first ancestor that contains the text box, without crossing into another post.
+   */
+  function promoteFeedHeader(header: Element): Element {
+    const urn = urnFromAttributes(header) ?? getUrn(header);
+    let current = header;
+    for (let depth = 0; depth < 14; depth += 1) {
+      const parent = current.parentElement;
+      if (!parent || parent === document.body || parent === document.documentElement) break;
+      if (parent.matches('main, [role="main"]')) break;
+      if (urn) {
+        const urns = urnsIn(parent);
+        if (urns.size > 1 || (urns.size === 1 && !urns.has(urn))) break;
+      }
+      current = parent;
+      const textBox = current.querySelector(POST_TEXT_SELECTOR);
+      if (textBox && !textBox.closest(CALLBACK_EXCLUSION_SELECTOR)) {
+        // If the first text box belongs to a comment, keep climbing to the post's own text box.
+        return current;
+      }
+      if (current.matches(POST_CONTAINER_SELECTOR)) return current;
+    }
+    return current;
+  }
+
+  /** Climb from a URN-bearing element to the card that owns that URN. */
   function promotePostRoot(el: Element): Element {
+    if (el.matches(FEED_HEADER_SELECTOR)) return promoteFeedHeader(el);
     const known = el.closest(POST_CONTAINER_SELECTOR);
     if (known) return known;
     const urn = urnFromAttributes(el) ?? getUrn(el);
@@ -128,12 +187,7 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       if (!parent || parent === document.body || parent === document.documentElement) break;
       if (parent.matches('main, [role="main"]')) break;
       // Stop before climbing into a container that also owns another post.
-      const otherUrns = new Set<string>();
-      for (const node of Array.from(parent.querySelectorAll('[data-urn*="urn:li:"], [data-id*="urn:li:"], [id*="urn:li:"], a[href*="/feed/update/urn:li:"]'))) {
-        const candidate = urnFromAttributes(node);
-        if (candidate) otherUrns.add(candidate);
-        if (otherUrns.size > 1) break;
-      }
+      const otherUrns = urnsIn(parent);
       if (otherUrns.size > 1 || (otherUrns.size === 1 && !otherUrns.has(urn))) break;
       current = parent;
     }
@@ -144,12 +198,14 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     return Array.from(document.querySelectorAll(POST_SELECTOR)).filter((el) => {
       // Skip elements in our own UI (defensive; there is none) and tiny hidden nodes.
       if (el.closest('[data-postvault-ui]')) return false;
+      // Nested hits inside a feed header are resolved by promoting that header.
+      if (!el.matches(FEED_HEADER_SELECTOR) && el.closest(FEED_HEADER_SELECTOR)) return false;
       return true;
     }).map(promotePostRoot);
   }
 
   function urnFromAttributes(el: Element): string | undefined {
-    for (const name of ['data-urn', 'data-id', 'id', 'data-testid']) {
+    for (const name of ['data-urn', 'data-id', 'data-sdui-anchor-id', 'id', 'data-testid']) {
       const urn = linkedInActivityUrn(el.getAttribute(name));
       if (urn) return urn;
     }
@@ -167,6 +223,12 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       const urn = urnFromAttributes(node);
       if (urn) return urn;
       if (node === document.body) break;
+    }
+    // Current LinkedIn feed posts expose the activity on a nested feed-header anchor.
+    const header = el.matches(FEED_HEADER_SELECTOR) ? el : el.querySelector(FEED_HEADER_SELECTOR);
+    if (header) {
+      const urn = urnFromAttributes(header) ?? linkedInActivityUrn(rawText(header));
+      if (urn) return urn;
     }
     // Some LinkedIn variants expose the activity only through a permalink anchor.
     const link = el.querySelector('a[href*="/feed/update/urn:li:"]');
@@ -221,8 +283,15 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       '[class*="actor-name"]',
     ];
     let name = '';
-    const nameNode = firstWithText(root, nameSelectors);
-    if (nameNode) name = cleanActorName(nameNode.text);
+    const header = root.matches(FEED_HEADER_SELECTOR) ? root : root.querySelector(FEED_HEADER_SELECTOR);
+    if (header) {
+      const headerText = cleanMultiline(rawText(header));
+      if (headerText) name = cleanActorName(headerText);
+    }
+    if (!name) {
+      const nameNode = firstWithText(root, nameSelectors);
+      if (nameNode) name = cleanActorName(nameNode.text);
+    }
 
     const actorArea = root.querySelector('.update-components-actor, .feed-shared-actor') ?? root;
     const profileAnchors = Array.from(actorArea.querySelectorAll('a[href]')).filter((a) => /\/(in|company|school)\//.test(a.getAttribute('href') ?? ''));
@@ -274,19 +343,19 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
 
   function extractText(root: Element): string {
     const selectors = [
+      POST_TEXT_SELECTOR,
       '.update-components-text',
       '[class*="update-components-text"]',
       '.feed-shared-update-v2__description',
       '[class*="feed-shared-update-v2__description"]',
       '[class*="feed-shared-inline-show-more-text"]',
-      '[data-testid="expandable-text-box"]',
       '[class*="update-components-update-v2__commentary"]',
     ];
     for (const selector of selectors) {
       const nodes = Array.from(root.querySelectorAll(selector));
       for (const node of nodes) {
         // Skip text that belongs to a comment or a nested shared post with its own actor.
-        if (node.closest('.comments-comment-item, .comments-comment-box, [class*="comments-comment"]')) continue;
+        if (node.closest(CALLBACK_EXCLUSION_SELECTOR)) continue;
         const text = stripSeeMore(rawText(node));
         if (text.length >= 2) return text.slice(0, 20_000);
       }
@@ -597,7 +666,7 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     const roots = collectPostRoots();
     for (const candidate of candidates) {
       if (roots.some((root) => root === candidate || root.contains(candidate) || candidate.contains(root))) continue;
-      const ownUrn = linkedInActivityUrn(candidate.getAttribute('data-urn') ?? candidate.getAttribute('data-id'));
+      const ownUrn = urnFromAttributes(candidate);
       const postCard = candidate.matches('.feed-shared-update-v2, [data-testid="main-feed-activity-card"]');
       if (ownUrn || postCard) roots.push(candidate);
     }
@@ -732,7 +801,7 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'data-urn', 'data-id', 'id', 'href'],
+      attributeFilter: ['class', 'data-urn', 'data-id', 'data-sdui-anchor-id', 'id', 'href'],
     });
   }
 
