@@ -76,6 +76,27 @@ PostVault is a Chrome Manifest V3 extension. Its current responsibilities are di
 | Optional AI connection | Calls a user-configured OpenAI-compatible chat-completions endpoint for summaries and tags; this is a network feature, not local processing. |
 | Backup/restore | Exports items and screenshots as JSON and imports a backup into the local library. |
 
+### How LinkedIn feed posts are loaded and extracted
+
+The content script runs on `https://*.linkedin.com/*` at `document_idle`. It does not scan only once: a `MutationObserver` watches the page for added nodes and attribute changes (`class`, `data-urn`, `data-id`, `data-sdui-anchor-id`, `id`, `href`), and a short debounce re-runs `syncInlineSaveActions()` so posts loaded later by scrolling or feed pagination receive their own button.
+
+Current LinkedIn stores each post's activity on a feed-header anchor:
+
+```js
+[data-sdui-anchor-id^="feed-header-urn:li:activity:"]
+// example: data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298306-0"
+```
+
+The extraction flow is:
+
+1. Find feed-header anchors (`data-sdui-anchor-id` containing `urn:li:activity:`, `urn:li:share:`, or `urn:li:ugcPost:`) alongside legacy post selectors.
+2. Read the activity ID from the header attribute with `/urn:li:(?:activity|share|ugcPost):\d+/` (the regex extracts the numeric ID from prefixed values such as `feed-header-urn:li:activity:...-0`).
+3. Promote the header to its post container by walking ancestors until one contains `[data-testid="expandable-text-box"]`, stopping before any ancestor that contains another post's activity URN. No dynamically generated `componentkey` or hashed CSS class is used for this lookup.
+4. Read the author from the header's `innerText`, the post text from `[data-testid="expandable-text-box"]` (preserving line breaks and numbered lists, with trailing "see more" text removed), and the post's permalink/outbound links from the container.
+5. Skip duplicate containers and URNs, then inject one inline Save to PostVault button (inside a shadow root) at the top of each detected post.
+
+Legacy selectors and fallback text/author extraction remain for older markup. Missing text, author, or activity IDs degrade gracefully: the parser still extracts what is present, uses the existing fallback item key when no URN exists, and the save path reports missing fields instead of inventing content.
+
 ### Simplified data flow
 
 1. The owner clicks the inline Save to PostVault button displayed on one LinkedIn post in the feed.
@@ -110,8 +131,9 @@ Revisit these boundaries only if the product goal changes.
 - The current per-post control is an inline Save to PostVault button that captures structured post text, author, source URL, and outbound links. The owner chose to keep the inline button; per-post screenshot capture from the same click is the remaining Story 3.
 - The data model stores items, outbound links, categories, notes, tags, tasks/reminders, OCR/AI metadata, and screenshot blobs separately in IndexedDB.
 - The dashboard includes the three local categories and user-editable multi-assignment; screenshot display already works for saved screenshots.
-- In the latest automated check, build and TypeScript checks passed, all 100 unit tests passed, and all 20 E2E steps passed against a mock LinkedIn feed. Authenticated live LinkedIn behavior is not verified.
-- The project is on GitHub branch `feat/postvault-inline-capture`; the first version was committed and pushed.
+- In the latest automated check, build and TypeScript checks passed, all 100 unit tests passed, and all 21 E2E steps passed, including live-style DOM fixtures for feed-header anchors, expandable text boxes, multiple posts, dynamic insertion, long text, and missing fields. An authenticated live LinkedIn walkthrough by the owner is still pending.
+- **Recent fix (2026-12-24):** the content script originally matched only legacy `data-urn`/`data-id` post cards and missed current LinkedIn feed markup, so no per-post button appeared. The parser now uses the verified `data-sdui-anchor-id` feed-header selector, climbs to the post container containing `[data-testid="expandable-text-box"]`, associates author/activity ID/post text with the same post, dedupes posts, and handles dynamically loaded feed content. The same fix was covered by the 21-step E2E suite.
+- The project is on GitHub branch `feat/postvault-inline-capture`; the first version and the live LinkedIn extraction fix are committed and pushed.
 - BMad setup is initialized, with the personal LinkedIn capture epic at `_bmad-output/epic-personal-linkedin-library/`.
 
 ## 9. Open decisions
