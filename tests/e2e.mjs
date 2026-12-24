@@ -1109,6 +1109,24 @@ async function main() {
         );
         await sleep(250);
         assertEqual((await readDb(dashboard)).items.length, 4, 'empty capture does not create an item');
+
+        // Live LinkedIn variants may expose the activity only through a prefixed id
+        // (for example "feed-header-urn:li:activity:...-0") and hashed class names.
+        await linkedinPage.evaluate(() => {
+          const wrapper = document.createElement('div');
+          wrapper.id = 'live-style-wrapper';
+          wrapper.innerHTML = `
+            <div data-view-name="feed-full-update">
+              <div id="feed-header-urn:li:activity:7410000000000000005-0">
+                <a href="https://www.linkedin.com/in/diana-karyan/">Diana Karyan</a>
+              </div>
+              <p>Live-style post text that has no legacy LinkedIn class names.</p>
+            </div>`;
+          document.querySelector('main')?.append(wrapper);
+        });
+        const livePost = linkedinPage.locator('#live-style-wrapper [data-view-name="feed-full-update"]');
+        await pollUntil(() => livePost.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))), 'inline action appears on live-style prefixed-id post');
+        await linkedinPage.evaluate(() => document.getElementById('live-style-wrapper')?.remove());
       });
 
       await step('Side panel reflects the final library state without errors', async () => {

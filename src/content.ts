@@ -22,15 +22,24 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
   w[GLOBAL_FLAG] = true;
 
   const POST_SELECTOR = [
-    '[data-urn^="urn:li:activity:"]',
-    '[data-id^="urn:li:activity:"]',
-    '[data-urn^="urn:li:share:"]',
-    '[data-id^="urn:li:share:"]',
-    '[data-urn^="urn:li:ugcPost:"]',
-    '[data-id^="urn:li:ugcPost:"]',
+    // LinkedIn has used several attribute shapes for the activity URN, including
+    // prefixed ids such as "feed-header-urn:li:activity:...". Match the URN as a
+    // substring wherever it appears, then promote the hit to its post card.
+    '[data-urn*="urn:li:activity:"]',
+    '[data-id*="urn:li:activity:"]',
+    '[id*="urn:li:activity:"]',
+    '[data-urn*="urn:li:share:"]',
+    '[data-id*="urn:li:share:"]',
+    '[id*="urn:li:share:"]',
+    '[data-urn*="urn:li:ugcPost:"]',
+    '[data-id*="urn:li:ugcPost:"]',
+    '[id*="urn:li:ugcPost:"]',
+    'a[href*="/feed/update/urn:li:"]',
     '.feed-shared-update-v2',
     '[data-testid="main-feed-activity-card"]',
     '[data-view-name="feed-full-update"]',
+    '[data-view-name="feed-update"]',
+    '[data-view-name*="feed-full-update"]',
   ].join(',');
 
   const NON_URN_KEYS = new WeakMap<Element, string>();
@@ -97,21 +106,73 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     return null;
   }
 
+  const POST_CONTAINER_SELECTOR = [
+    '.feed-shared-update-v2',
+    '[data-testid="main-feed-activity-card"]',
+    '[data-view-name="feed-full-update"]',
+    '[data-view-name="feed-update"]',
+    'article[data-urn*="urn:li:"]',
+    'article[data-id*="urn:li:"]',
+    '[role="article"][data-urn*="urn:li:"]',
+  ].join(',');
+
+  /** Climb from a URN-bearing header or link to the card that owns that URN. */
+  function promotePostRoot(el: Element): Element {
+    const known = el.closest(POST_CONTAINER_SELECTOR);
+    if (known) return known;
+    const urn = urnFromAttributes(el) ?? getUrn(el);
+    if (!urn) return el;
+    let current: Element = el;
+    for (let depth = 0; depth < 10; depth += 1) {
+      const parent = current.parentElement;
+      if (!parent || parent === document.body || parent === document.documentElement) break;
+      if (parent.matches('main, [role="main"]')) break;
+      // Stop before climbing into a container that also owns another post.
+      const otherUrns = new Set<string>();
+      for (const node of Array.from(parent.querySelectorAll('[data-urn*="urn:li:"], [data-id*="urn:li:"], [id*="urn:li:"], a[href*="/feed/update/urn:li:"]'))) {
+        const candidate = urnFromAttributes(node);
+        if (candidate) otherUrns.add(candidate);
+        if (otherUrns.size > 1) break;
+      }
+      if (otherUrns.size > 1 || (otherUrns.size === 1 && !otherUrns.has(urn))) break;
+      current = parent;
+    }
+    return current;
+  }
+
   function findPostCandidates(): Element[] {
     return Array.from(document.querySelectorAll(POST_SELECTOR)).filter((el) => {
       // Skip elements in our own UI (defensive; there is none) and tiny hidden nodes.
       if (el.closest('[data-postvault-ui]')) return false;
       return true;
-    });
+    }).map(promotePostRoot);
+  }
+
+  function urnFromAttributes(el: Element): string | undefined {
+    for (const name of ['data-urn', 'data-id', 'id', 'data-testid']) {
+      const urn = linkedInActivityUrn(el.getAttribute(name));
+      if (urn) return urn;
+    }
+    const href = el.getAttribute('href');
+    if (href && /\/feed\/update\//i.test(href)) {
+      const urn = linkedInActivityUrn(href);
+      if (urn) return urn;
+    }
+    return undefined;
   }
 
   function getUrn(el: Element): string | undefined {
     let node: Element | null = el;
-    for (let depth = 0; node && depth < 6; depth += 1, node = node.parentElement) {
-      const attr = node.getAttribute('data-urn') ?? node.getAttribute('data-id');
-      const urn = linkedInActivityUrn(attr);
+    for (let depth = 0; node && depth < 8; depth += 1, node = node.parentElement) {
+      const urn = urnFromAttributes(node);
       if (urn) return urn;
       if (node === document.body) break;
+    }
+    // Some LinkedIn variants expose the activity only through a permalink anchor.
+    const link = el.querySelector('a[href*="/feed/update/urn:li:"]');
+    if (link) {
+      const urn = linkedInActivityUrn(link.getAttribute('href'));
+      if (urn) return urn;
     }
     return undefined;
   }
@@ -156,6 +217,8 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       '.feed-shared-actor__name',
       '[class*="feed-shared-actor__name"]',
       '[data-testid="actor-name"]',
+      '[class*="actor__name"]',
+      '[class*="actor-name"]',
     ];
     let name = '';
     const nameNode = firstWithText(root, nameSelectors);
@@ -227,6 +290,19 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
         const text = stripSeeMore(rawText(node));
         if (text.length >= 2) return text.slice(0, 20_000);
       }
+    }
+    // Fallback for LinkedIn's hashed/rewritten class names: take the largest
+    // post-text paragraph or text block that is not part of a comment or control.
+    const exclusions = '.comments-comment-item, .comments-comment-box, [class*="comments-comment"], [data-postvault-ui], button, [role="button"], .update-components-actor, .feed-shared-actor';
+    for (const selector of ['p', '[dir="ltr"]', '[data-testid*="text"]']) {
+      let best = '';
+      for (const node of Array.from(root.querySelectorAll(selector))) {
+        if (node.closest(exclusions)) continue;
+        if (node.querySelector('a[href*="/in/"], a[href*="/company/"]') && rawText(node).length > 600) continue;
+        const text = stripSeeMore(rawText(node));
+        if (text.length > best.length && text.length >= 12) best = text;
+      }
+      if (best) return best.slice(0, 20_000);
     }
     return '';
   }
@@ -656,7 +732,7 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'data-urn', 'data-id'],
+      attributeFilter: ['class', 'data-urn', 'data-id', 'id', 'href'],
     });
   }
 
