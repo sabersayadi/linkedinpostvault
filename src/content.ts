@@ -25,6 +25,19 @@ import {
   fitStitchDimensions,
   stitchHeightCap,
 } from './lib/screenshot';
+import {
+  COMMENT_EXCLUSION_SELECTOR,
+  COPY_LINK_MENU_LABEL,
+  FEED_HEADER_SELECTOR,
+  POST_MENU_SELECTOR,
+  POST_SELECTOR,
+  POST_TEXT_SELECTOR,
+  findPostCardForMenuButton,
+  findPostMenuButtons,
+  logCaptureStepFailure,
+  matchLinkedInPermalink,
+} from './linkedin/adapter';
+import { sendSavePostRequest } from './linkedin/save';
 
 const GLOBAL_FLAG = '__postvaultContentLoaded__';
 
@@ -32,55 +45,6 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
   const w = window as unknown as Record<string, unknown>;
   if (w[GLOBAL_FLAG]) return;
   w[GLOBAL_FLAG] = true;
-
-  const FEED_HEADER_SELECTOR = [
-    '[data-sdui-anchor-id^="feed-header-urn:li:activity:"]',
-    '[data-sdui-anchor-id*="urn:li:activity:"]',
-    '[data-sdui-anchor-id*="urn:li:share:"]',
-    '[data-sdui-anchor-id*="urn:li:ugcPost:"]',
-  ].join(',');
-
-  const POST_TEXT_SELECTOR = '[data-testid="expandable-text-box"]';
-
-  // Skip comments, our own UI, and nested interactive controls when reading a post.
-  // Do not exclude [data-component-type="LazyColumn"]: LinkedIn uses it for the
-  // main feed column itself, so doing so hides every post.
-  const COMMENT_EXCLUSION_SELECTOR = [
-    '.comments-comment-item',
-    '.comments-comment-box',
-    '[class*="comments-comment"]',
-    '[id^="replaceableComment_"]',
-    '[id*="urn:li:comment:"]',
-    '[data-testid*="commentList"]',
-    '[data-testid*="comment-list"]',
-    '[data-postvault-ui]',
-  ].join(',');
-
-  const POST_SELECTOR = [
-    FEED_HEADER_SELECTOR,
-    // LinkedIn has used several attribute shapes for the activity URN, including
-    // prefixed ids such as "feed-header-urn:li:activity:...". Match the URN as a
-    // substring wherever it appears, then promote the hit to its post card.
-    '[data-urn*="urn:li:activity:"]',
-    '[data-id*="urn:li:activity:"]',
-    '[id*="urn:li:activity:"]',
-    '[data-urn*="urn:li:share:"]',
-    '[data-id*="urn:li:share:"]',
-    '[id*="urn:li:share:"]',
-    '[data-urn*="urn:li:ugcPost:"]',
-    '[data-id*="urn:li:ugcPost:"]',
-    '[id*="urn:li:ugcPost:"]',
-    'a[href*="/feed/update/urn:li:"]',
-    '.feed-shared-update-v2',
-    '[data-testid="main-feed-activity-card"]',
-    '[data-view-name="feed-full-update"]',
-    '[data-view-name="feed-update"]',
-    '[data-view-name*="feed-full-update"]',
-    // Current LinkedIn feed cards are semantic list items inside the main feed.
-    '[data-testid="mainFeed"] [role="listitem"]',
-    '[role="feed"] > [role="listitem"]',
-    '[role="listitem"]',
-  ].join(',');
 
   const NON_URN_KEYS = new WeakMap<Element, string>();
   let keyCounter = 0;
@@ -1030,63 +994,10 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
     }, NOTICE_VISIBLE_MS);
   }
 
-  const POST_MENU_SELECTOR = 'button[aria-label^="Open control menu for post"]';
-  const PERMALINK = /\/feed\/update\/urn:li:(activity|share|ugcPost):\d+|\/posts\/[^/?]+[-_](activity|share|ugcPost)-\d+/;
   const CLIPBOARD_HOOK_SOURCE = 'postvault-clipboard-hook';
   const CLIPBOARD_TIMEOUT_MS = 3000;
 
   let clipboardCaptureInFlight = false;
-
-  /**
-   * Climb from a post's control menu button to the post card container below
-   * <main> that contains exactly one such menu button, stopping at a semantic
-   * `[role="listitem"]` card and never climbing onto a `display: contents` /
-   * zero-size wrapper whose `getBoundingClientRect()` is 0x0.
-   */
-  function findPostCardForMenuButton(menuButton: HTMLButtonElement): Element {
-    const main = menuButton.closest('main, [role="main"]');
-    const listItem = menuButton.closest('[role="listitem"]');
-    if (
-      listItem &&
-      (!main || main.contains(listItem)) &&
-      listItem.querySelectorAll(POST_MENU_SELECTOR).length === 1
-    ) {
-      const r = listItem.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) return listItem;
-    }
-    let best: Element = menuButton.parentElement ?? menuButton;
-    let current: Element | null = menuButton.parentElement;
-    while (current && current !== document.body && current !== document.documentElement) {
-      if (main && (current === main || !main.contains(current))) break;
-      const count = current.querySelectorAll(POST_MENU_SELECTOR).length;
-      if (count !== 1) break;
-      const r = current.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) best = current;
-      current = current.parentElement;
-    }
-    return best;
-  }
-
-  /** Validate a candidate LinkedIn post permalink (decoding path, rejecting /company/.../posts/). */
-  function matchLinkedInPermalink(raw: string): string {
-    if (!raw) return '';
-    let url: URL;
-    try {
-      url = new URL(raw, window.location.origin);
-    } catch {
-      return '';
-    }
-    if (url.protocol !== 'https:' || !/(^|\.)linkedin\.com$/i.test(url.hostname)) return '';
-    let decodedPath: string;
-    try {
-      decodedPath = decodeURIComponent(url.pathname);
-    } catch {
-      decodedPath = url.pathname;
-    }
-    if (/^\/company\/[^/]+\/posts\b/i.test(decodedPath)) return '';
-    if (!PERMALINK.test(decodedPath)) return '';
-    return canonicalizeLinkedInUrl(`${url.origin}${url.pathname}`);
-  }
 
   /** Step 3.1: Page address on direct /posts/ or /feed/update/ pages (first menu button in <main>). */
   function resolveUrlFromPageAddress(menuButton: HTMLButtonElement): string {
@@ -1119,7 +1030,7 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
       if (!(node instanceof HTMLElement)) continue;
       if (node.closest('[data-postvault-ui]')) continue;
       const text = cleanInline(rawText(node));
-      if (!/^copy link to post$/i.test(text)) continue;
+      if (text.toLowerCase() !== COPY_LINK_MENU_LABEL.toLowerCase()) continue;
       const rect = node.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) continue;
       return node;
@@ -1308,6 +1219,7 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
           try {
             stitched = await captureFullPostScreenshot(card, host);
           } catch {
+            logCaptureStepFailure('screenshot_stitch');
             stitched = null;
           }
           // Geometry fallback for the background crop (used when stitching produced nothing).
@@ -1317,59 +1229,47 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
             screenshot: stitched ? { dataUrl: stitched.dataUrl, width: stitched.width, height: stitched.height } : undefined,
           };
           try {
-            chrome.runtime.sendMessage(
-              { type: 'SAVE_POST_FROM_PAGE', post },
-              (response:
-                | { ok?: boolean; error?: string; missingFields?: string[]; alreadySaved?: boolean; screenshotSaved?: boolean; screenshotError?: string }
-                | undefined) => {
-                const runtimeError = chrome.runtime.lastError;
-                restoreAction();
-                if (runtimeError || !response) {
-                  button.disabled = false;
-                  button.textContent = 'Save to PostVault';
-                  status.textContent = 'Could not save this post. Check the extension and try again.';
-                  showCaptureNotice('error');
-                  return;
-                }
-                if (!response.ok) {
-                  button.disabled = false;
-                  button.textContent = 'Save to PostVault';
-                  status.textContent = response.error || 'Nothing was saved.';
-                  showCaptureNotice('error');
-                  return;
-                }
-                button.textContent = response.alreadySaved ? 'Already saved' : 'Saved';
-                showCaptureNotice(response.alreadySaved ? 'already-saved' : 'captured', capturedName);
-                const missing = response.missingFields ?? [];
-                let text = '';
-                if (missing.length) {
-                  text = `${response.alreadySaved ? 'Already saved' : 'Saved'}; missing: ${missing.join(', ')}.`;
-                } else if (response.alreadySaved) {
-                  text = 'Already saved to your local library.';
-                } else {
-                  text = 'Saved to your local library.';
-                }
-                if (!response.alreadySaved && response.screenshotSaved === false) {
-                  text = `${text} Screenshot unavailable.`;
-                }
-                status.textContent = text;
-              },
-            );
-          } catch (error) {
+            const response = await sendSavePostRequest(post);
+            restoreAction();
+            if (!response.ok) {
+              logCaptureStepFailure('save_post_rejected');
+              button.disabled = false;
+              button.textContent = 'Save to PostVault';
+              status.textContent = response.error || 'Nothing was saved.';
+              showCaptureNotice('error');
+              return;
+            }
+            button.textContent = response.alreadySaved ? 'Already saved' : 'Saved';
+            showCaptureNotice(response.alreadySaved ? 'already-saved' : 'captured', capturedName);
+            const missing = response.missingFields ?? [];
+            let text = '';
+            if (missing.length) {
+              text = `${response.alreadySaved ? 'Already saved' : 'Saved'}; missing: ${missing.join(', ')}.`;
+            } else if (response.alreadySaved) {
+              text = 'Already saved to your local library.';
+            } else {
+              text = 'Saved to your local library.';
+            }
+            if (!response.alreadySaved && response.screenshotSaved === false) {
+              logCaptureStepFailure('screenshot_background');
+              text = `${text} Screenshot unavailable.`;
+            }
+            status.textContent = text;
+          } catch {
             restoreAction();
             button.disabled = false;
             button.textContent = 'Save to PostVault';
             status.textContent = 'Could not save this post. Check the extension and try again.';
             showCaptureNotice('error');
-            console.warn('[PostVault] inline save failed', error);
+            logCaptureStepFailure('save_post_message');
           }
-        } catch (error) {
+        } catch {
           restoreAction();
           button.disabled = false;
           button.textContent = 'Save to PostVault';
           status.textContent = 'Could not save this post. Check the extension and try again.';
           showCaptureNotice('error');
-          console.warn('[PostVault] inline save flow failed', error);
+          logCaptureStepFailure('inline_save_flow');
         }
       };
 
@@ -1384,12 +1284,7 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
   }
 
   function syncInlineSaveActions(): void {
-    const menuButtons = Array.from(document.querySelectorAll(POST_MENU_SELECTOR)).filter(
-      (el): el is HTMLButtonElement =>
-        el instanceof HTMLButtonElement &&
-        !el.closest('[data-postvault-ui]') &&
-        !el.closest(COMMENT_EXCLUSION_SELECTOR),
-    );
+    const menuButtons = findPostMenuButtons(document);
     for (const menuButton of menuButtons) {
       const card = findPostCardForMenuButton(menuButton);
       const key = keyFor(card);

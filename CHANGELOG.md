@@ -26,6 +26,12 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.9] - 2026-12-28
+
+### Changed
+
+- Isolated LinkedIn selectors and page-reading helpers into `src/linkedin/adapter.ts` and moved the selector-free save client into `src/linkedin/save.ts` (`postvault-fix-v2` Step 3), with step-failure logging that never logs post text.
+
 ## [0.1.8] - 2026-12-28
 
 ### Fixed
