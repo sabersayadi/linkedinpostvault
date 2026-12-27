@@ -1038,18 +1038,30 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
   let clipboardCaptureInFlight = false;
 
   /**
-   * Climb from a post's control menu button to the largest ancestor below
-   * <main> that contains exactly one such menu button.
+   * Climb from a post's control menu button to the post card container below
+   * <main> that contains exactly one such menu button, stopping at a semantic
+   * `[role="listitem"]` card and never climbing onto a `display: contents` /
+   * zero-size wrapper whose `getBoundingClientRect()` is 0x0.
    */
   function findPostCardForMenuButton(menuButton: HTMLButtonElement): Element {
     const main = menuButton.closest('main, [role="main"]');
+    const listItem = menuButton.closest('[role="listitem"]');
+    if (
+      listItem &&
+      (!main || main.contains(listItem)) &&
+      listItem.querySelectorAll(POST_MENU_SELECTOR).length === 1
+    ) {
+      const r = listItem.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return listItem;
+    }
     let best: Element = menuButton.parentElement ?? menuButton;
     let current: Element | null = menuButton.parentElement;
     while (current && current !== document.body && current !== document.documentElement) {
       if (main && (current === main || !main.contains(current))) break;
       const count = current.querySelectorAll(POST_MENU_SELECTOR).length;
       if (count !== 1) break;
-      best = current;
+      const r = current.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) best = current;
       current = current.parentElement;
     }
     return best;
@@ -1361,9 +1373,12 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
         }
       };
 
-      void sendSave();
+      // Let the hidden state paint before Chrome captures the visible tab segments.
+      setTimeout(() => {
+        void sendSave();
+      }, 32);
     });
-    menuButton.before(host);
+    root.prepend(host);
     inlineActions.set(menuButton, action);
     return action;
   }

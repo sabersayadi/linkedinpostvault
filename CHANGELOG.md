@@ -26,6 +26,13 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.8] - 2026-12-28
+
+### Fixed
+
+- **Button layout distortion on live LinkedIn:** restored `root.prepend(host)` so the inline **Save to PostVault** button sits in its own stable block row above the post instead of inside LinkedIn's horizontal flex header where status text shifted and distorted the page.
+- **Screenshot capture regression on live LinkedIn:** `findPostCardForMenuButton` now stops at `[role="listitem"]` and skips `display: contents` / `0×0` wrapper elements so `captureStitchedPostScreenshot` receives the real post card bounds, and restored the `32ms` paint delay before capture.
+
 ## [0.1.7] - 2026-12-27
 
 ### Added
