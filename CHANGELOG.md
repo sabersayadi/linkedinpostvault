@@ -1,0 +1,157 @@
+# Changelog
+
+All notable changes to PostVault are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow the
+project's pre-stable convention below.
+
+## Versioning convention
+
+- **Pre-stable (`0.1.x`):** While the core save-to-find workflow is still being
+  stabilized and verified in Chrome, releases stay in the `0.1` line. Each
+  verified batch moves only the patch digit (`0.1.0` → `0.1.1` → `0.1.2`).
+  Do not assign `0.2.0`, `0.3.0`, or `1.0.0` to unstable or unverified work.
+- **Unreleased work:** Anything not yet built and verified stays under
+  `[Unreleased]` with no version number.
+- **Stable release:** When the owner declares the core workflow stable, the
+  version becomes `1.0.0`. Standard semantic versioning then applies: patch for
+  fixes, minor for backwards-compatible features, major for breaking changes.
+- **Sources of truth:** `package.json` is the canonical version. The build
+  writes that version into `dist/manifest.json`; `src/manifest.json` must match,
+  and unit tests enforce the sync. Chrome manifest versions are numeric only.
+- **Per change:** Record user-visible features, fixes, removals, and notable
+  improvements under `[Unreleased]` first. Move them into a dated version only
+  after typecheck, unit tests, E2E, build, and real-Chrome checks pass.
+
+## [Unreleased]
+
+_Nothing unreleased yet._
+
+## [0.1.4] - 2026-12-27
+
+### Added
+
+- **Event** category alongside Learning, Action/Task and Job Opportunity.
+  Posts mentioning events, webinars, conferences, meetups, summits, workshops,
+  RSVP or live sessions (or linking to those topics) are classified locally,
+  and the category is available in the detail drawer and dashboard sidebar.
+- Prominent **Open original post** links on dashboard cards, in the detail
+  drawer header, and in the card/drawer link strip. Older saved items that only
+  stored an activity URN have their source URL backfilled automatically.
+
+### Fixed
+
+- Live inline captures now store a canonical source URL and activity URN by
+  reading `/posts/<slug>-activity-<digits>` permalinks, clipboard payloads and
+  nested post content, instead of showing `Source URL unavailable`.
+- Live inline screenshots no longer fail silently due to missing visible-tab
+  capture permission; the extension now declares `<all_urls>` host permission
+  so `chrome.tabs.captureVisibleTab` works from the in-page save button.
+- Dashboard cards and the detail drawer now show a clear **Screenshot
+  unavailable** fallback (with an Add image action in the drawer) when an item
+  claims a screenshot but its stored blob is missing, instead of an endless
+  loading skeleton.
+
+## [0.1.3] - 2026-12-25
+
+### Added
+
+- Complete post screenshots: the inline **Save to PostVault** action now scrolls
+  the post into view, temporarily hides LinkedIn's sticky top bar, and stitches
+  consecutive overlapping viewport segments top-to-bottom when a post is taller
+  than the viewport (capped at four viewport heights). The stitched image is
+  saved at low resolution (max 800px wide JPEG, quality ~0.68), the original
+  scroll position and sticky bar are restored, and a failed later segment keeps
+  the structured post record plus the segments already captured. The button
+  shows `Saving…` while the segments are captured.
+- Dark mode for the dashboard and side panel, defaulting to light. A small
+  sun/moon icon in the dashboard sidebar footer toggles the palette, and a
+  matching icon in the side-panel header shares the same saved theme. The theme
+  persists in `chrome.storage.local`, syncs live between open dashboard and
+  side-panel pages, and is applied before first paint so there is no flash of
+  the wrong theme on load. LinkedIn itself and the capture notice are unchanged.
+
+### Changed
+
+- Capture confirmation notice timing is now 2 seconds visible followed by a
+  0.25-second fade (previously about 3 seconds), per owner confirmation.
+
+## [0.1.2] - 2026-12-25
+
+### Added
+
+- Compact **Recent saves** list in the side panel: up to 10 newest-first
+  saved posts with author, short excerpt, relative save time, and a small
+  low-resolution screenshot thumbnail when the post has a screenshot
+  (indicator placeholder otherwise). The list live-refreshes after saves and
+  shows on any side-panel tab once saves exist.
+- Clicking a recent-save row opens that post in the dashboard drawer.
+- Transient top-right capture confirmation notice on LinkedIn after a
+  successful inline save, naming the author (for example,
+  `Post by "Maya Chen" was captured`), with neutral fallback wording when
+  no author is available. Duplicate saves say the post was already saved;
+  failed saves show an error notice instead. The notice auto-dismisses after
+  a few seconds and never appears inside the cropped post screenshot.
+
+## [0.1.1] - 2026-12-25
+
+### Added
+
+- Per-post screenshot capture from the same inline **Save to PostVault** button:
+  the background worker captures the visible tab, crops to the post's reported
+  bounds, stores the image with the saved item, and queues on-device OCR.
+- Live LinkedIn feed extraction for current `[role="listitem"]` cards,
+  "Feed post" headings, and author labels exposed through post control-menu
+  aria-labels.
+- Outbound link resolution for LinkedIn `/safety/go/?url=...` redirect wrappers,
+  storing direct destination URLs instead of redirect URLs.
+- Full saved post text in the dashboard detail drawer alongside screenshots.
+- Deduplication of inline captures by canonical source URL, activity URN, then
+  normalized author and text.
+- Version display in the dashboard Settings/about section and side panel, with a
+  numeric version synced from `package.json` into the built manifest.
+- This changelog and the versioning convention behind it.
+
+### Changed
+
+- The side panel is now a compact LinkedIn connection/status launcher with links
+  to the feed and dashboard; it no longer contains a scanner list or editor.
+- Inline capture excludes nested comments, preserves complete post text, and
+  reports missing fields beside the post action while retaining partial data.
+- Inline captures enqueue the local OCR processing pipeline when a screenshot is
+  stored.
+- Automated coverage expanded to 105 unit tests (including version/manifest
+  sync checks) and 21 E2E steps.
+
+### Fixed
+
+- **Inline button did not appear on live LinkedIn:** detection now handles
+  current feed markup and dynamically loaded posts.
+- **Post text and links were missing or incomplete:** extraction now uses live
+  text boxes, author labels, comment exclusions, and canonical post URLs.
+- **Redirect URLs were stored as links:** LinkedIn safety redirects resolve to
+  their final destinations.
+- **Dashboard cards hid post text when a screenshot existed:** stored post text
+  remains visible and full text is available in the detail drawer.
+- **Screenshot failures could lose structured content:** capture failures report
+  "Screenshot unavailable" while the post record remains saved.
+- **Unwanted side-panel scanner/editor behavior:** the non-functional scanner
+  UI and page-link fallback were removed.
+
+### Removed
+
+- Side-panel "Visible on this page" scanner, selection hero, scanner rescan
+  control, quick editor, and "Save this page as a link instead" fallback.
+
+## [0.1.0] - 2026-12-24
+
+### Added
+
+- Initial personal-use Chrome extension for saving LinkedIn posts into a local
+  library.
+- Inline per-post save action and structured capture of post text, author,
+  source URL, and direct outbound links.
+- Local dashboard with search, notes, tasks, reminders, tags, and three
+  auto-assigned categories (Learning, Action/Task, Job Opportunity) with
+  owner-editable multi-assignment.
+- On-device OCR with Tesseract.js, local tag suggestions, optional
+  user-configured AI enrichment, and backup/restore.

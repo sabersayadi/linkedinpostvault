@@ -3,7 +3,7 @@ import { Icon } from '../../ui/Icon';
 import { splitHighlight, type LibraryFilter, type LibrarySort, type SearchHit } from '../../lib/search';
 import { tagEntries } from '../../lib/tags';
 import type { SavedCategory, SavedItem } from '../../lib/types';
-import { avatarGradient, formatDateTime, formatDueDate, formatRelativeTime, initials, truncate } from '../../lib/utils';
+import { avatarGradient, formatDateTime, formatDueDate, formatRelativeTime, initials, sourceUrlForItem, truncate } from '../../lib/utils';
 import { useScreenshotUrl } from '../useScreenshot';
 import { TagPill } from './TagPill';
 
@@ -237,7 +237,10 @@ export function Highlighted({ text, terms }: { text: string; terms: string[] }) 
 }
 
 function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: ItemCardProps) {
-  const shotUrl = useScreenshotUrl(item.id, item.hasScreenshot);
+  const shot = useScreenshotUrl(item.id, item.hasScreenshot);
+  const shotUrl = shot.url;
+  const shotMissing = shot.status === 'missing';
+  const itemUrl = sourceUrlForItem(item);
   const entries = tagEntries(item);
   const visibleTags = entries.slice(0, 4);
   const hiddenTags = entries.length - visibleTags.length;
@@ -247,7 +250,7 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
   const overdue = Boolean(task && !task.done && task.dueAt && task.dueAt < Date.now());
   const reminderActive = Boolean(item.reminderAt && !item.reminderNotifiedAt);
   const reminderOverdue = Boolean(reminderActive && (item.reminderAt ?? 0) <= Date.now());
-  const processing = item.hasScreenshot && (item.ocr.status === 'pending' || item.ocr.status === 'processing');
+  const processing = item.hasScreenshot && !shotMissing && (item.ocr.status === 'pending' || item.ocr.status === 'processing');
 
   return (
     <article className={`card${item.hasScreenshot ? ' has-shot' : ''}`}>
@@ -259,6 +262,11 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
               <img className="card-shot-backdrop" src={shotUrl} alt="" aria-hidden="true" loading="lazy" />
               <img className="card-shot-image" src={shotUrl} alt="" loading="lazy" />
             </>
+          ) : shotMissing ? (
+            <span className="card-shot-placeholder card-shot-missing" role="img" aria-label="Screenshot unavailable">
+              <Icon name="image" size={22} />
+              <span>Screenshot unavailable</span>
+            </span>
           ) : (
             <span className="card-shot-placeholder skeleton" aria-hidden="true" />
           )}
@@ -286,7 +294,13 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
           <span>
             <Icon name={item.kind === 'article' ? 'note' : 'link'} size={13} /> {item.kind === 'article' ? 'Article' : 'Link'}
           </span>
-          <span className="card-linkstrip-url">{item.url ? hostLabel(item.url) : 'Source URL unavailable'}</span>
+          {itemUrl ? (
+            <a className="card-linkstrip-url card-linkstrip-anchor" href={itemUrl} target="_blank" rel="noreferrer" title="Open original post on LinkedIn">
+              {hostLabel(itemUrl)} <Icon name="external" size={12} />
+            </a>
+          ) : (
+            <span className="card-linkstrip-url">Source URL unavailable</span>
+          )}
         </div>
       )}
 
@@ -376,9 +390,9 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
             <Icon name="clock" size={12} /> Saved {formatRelativeTime(item.savedAt).toLowerCase()}
           </span>
           <div className="card-actions">
-            {item.url && (
-              <a className="icon-btn sm" href={item.url} target="_blank" rel="noreferrer" title="Open original on LinkedIn" aria-label="Open original on LinkedIn">
-                <Icon name="external" size={15} />
+            {itemUrl && (
+              <a className="btn btn-secondary btn-sm card-original" href={itemUrl} target="_blank" rel="noreferrer" title="Open original post on LinkedIn">
+                <Icon name="external" size={13} /> Open original post
               </a>
             )}
             <button type="button" className="icon-btn sm" onClick={onDelete} title="Delete saved item" aria-label="Delete saved item">

@@ -1,0 +1,7 @@
+[tickets]
+store = "trello"
+key = ""
+board = "https://trello.com/b/RJMpo6xY/linkedin-post-vault"
+
+[tickets.status]
+in-progress = "In progress"

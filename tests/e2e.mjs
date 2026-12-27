@@ -3,23 +3,25 @@
  * PostVault end-to-end test (real Chrome, real MV3 extension, real Tesseract OCR).
  *
  * What it covers:
- *   1. The content script extracts posts from a mock LinkedIn feed.
- *   2. The real side panel opens beside the page, scans the feed and saves a post
- *      with a cropped screenshot, notes, task, reminder and manual tags.
+ *   1. The content script attaches inline Save to PostVault buttons on the mock
+ *      LinkedIn feed and extracts current live-style post markup.
+ *   2. The real side panel opens beside the page as a minimal connection-status
+ *      launcher and shows the extension version; inline saves capture post text,
+ *      resolved outbound links and a cropped screenshot.
  *   3. Background OCR (Tesseract.js in an offscreen document) reads the screenshot,
- *      auto-tags update from OCR text and the side panel live-refreshes.
+ *      auto-tags update from OCR text and the dashboard refreshes.
  *   4. A reminder alarm is scheduled in the service worker.
- *   5. A quick-saved second post flows into the dashboard, which live-refreshes.
- *   6. The dashboard drawer shows screenshot/OCR/notes/tags; edits persist; search
- *      covers post text, notes, screenshot OCR and tags; tasks, reminders, tags
- *      and settings views work.
+ *   5. A second inline-saved post flows into the dashboard, which live-refreshes.
+ *   6. The dashboard drawer shows post text, screenshot/OCR, notes, links and
+ *      tags; edits persist; search covers post text, notes, screenshot OCR and
+ *      tags; tasks, reminders, tags and settings views work.
  *   7. No page errors and no unexpected external network requests.
  *
  * Run `npm run build` first, then `npm run test:e2e` (uses headless Chromium).
  */
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
-import { access, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -28,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
+const PACKAGE_VERSION = JSON.parse(await readFile(path.join(ROOT, 'package.json'), 'utf8')).version;
 const SHOTS_DIR = '/tmp/opencode/shots';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -191,32 +194,37 @@ function linkedInFeedHtml() {
   body { margin: 0; background: #f3f2ef; font-family: "DejaVu Sans", Arial, Helvetica, sans-serif; color: #1d2226; }
   header { height: 56px; background: #ffffff; border-bottom: 1px solid #e0dfdc; display: flex; align-items: center; padding: 0 28px; gap: 10px; font-weight: 700; font-size: 18px; position: sticky; top: 0; z-index: 5; }
   header span { color: #0a66c2; }
-  main { width: 620px; margin: 18px auto 30px; display: flex; flex-direction: column; gap: 14px; }
-  article { background: #ffffff; border: 1px solid #e0dfdc; border-radius: 10px; padding: 16px 20px; }
-  .update-components-actor { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-  .avatar { width: 44px; height: 44px; border-radius: 50%; background: #0a66c2; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; }
+  main { width: 620px; margin: 14px auto 24px; display: flex; flex-direction: column; gap: 12px; }
+  [role="listitem"] { background: #ffffff; border: 1px solid #e0dfdc; border-radius: 10px; padding: 12px 20px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .update-components-actor { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+  .avatar { width: 42px; height: 42px; border-radius: 50%; background: #0a66c2; color: #fff; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; }
   .update-components-actor__meta { display: flex; flex-direction: column; text-decoration: none; color: inherit; gap: 2px; }
   .update-components-actor__name { font-weight: 700; font-size: 15px; }
   .update-components-actor__description { font-size: 12px; color: #5f6163; }
-  .time { font-size: 12px; color: #8a8d91; margin-left: auto; }
-  .update-components-text { font-size: 15px; line-height: 1.5; white-space: pre-line; margin: 6px 0 12px; }
+  .post-menu { margin-left: auto; border: 0; background: transparent; color: #5f6163; font-size: 18px; }
+  .update-components-text { font-size: 15px; line-height: 1.45; white-space: pre-line; margin: 4px 0 10px; }
   .update-components-image img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid #e6e6e6; }
-  .social-details-social-counts { display: flex; gap: 6px; margin-top: 10px; font-size: 12px; color: #5f6163; }
+  .social-details-social-counts { display: flex; gap: 6px; margin-top: 8px; font-size: 12px; color: #5f6163; }
+  .comments-comment-item { margin-top: 10px; padding: 8px 10px; border-top: 1px solid #e6e6e6; font-size: 12px; color: #394b59; }
 </style>
 </head>
 <body>
 <header><span>in</span> Mock LinkedIn</header>
-<main>
-  <article class="feed-shared-update-v2" data-urn="urn:li:activity:7410000000000000001">
-    <div class="update-components-actor">
-      <a href="https://www.linkedin.com/in/maya-chen/"><span class="avatar">MC</span></a>
-      <a class="update-components-actor__meta" href="https://www.linkedin.com/in/maya-chen/">
-        <span class="update-components-actor__name">Maya Chen</span>
-        <span class="update-components-actor__description">Head of Product at Northstar Labs</span>
-      </a>
-      <span class="time">2h · Edited</span>
+<main data-testid="mainFeed">
+  <div role="listitem">
+    <h2 class="sr-only">Feed post</h2>
+    <div data-sdui-anchor-id="feed-header-urn:li:activity:7410000000000000001-0">
+      <div class="update-components-actor">
+        <a href="https://www.linkedin.com/in/maya-chen/"><span class="avatar">MC</span></a>
+        <a class="update-components-actor__meta" href="https://www.linkedin.com/in/maya-chen/">
+          <span class="update-components-actor__name">Maya Chen</span>
+          <span class="update-components-actor__description">Head of Product at Northstar Labs</span>
+        </a>
+        <button type="button" class="post-menu" aria-label="Open control menu for post by Maya Chen">…</button>
+      </div>
     </div>
-    <div class="update-components-text">Pricing experiments taught us more about activation than any roadmap review. We tested three packaging tiers with new teams and learned that the value metric matters more than the price point. A lesson for next steps: try this checklist. #SaaS #Pricing</div>
+    <div data-testid="expandable-text-box" class="update-components-text">Pricing experiments taught us more about activation than any roadmap review. We tested three packaging tiers with new teams and learned that the value metric matters more than the price point. A lesson for next steps: try this checklist. <a href="https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fguides.example.org%2Fpricing-playbook%3Fref%3Dli&amp;urlhash=abc">Read the pricing playbook</a> and <a href="https://tools.example.net/library?ref=post">open the toolkit</a>. #SaaS #Pricing</div>
     <div class="update-components-image"><img alt="Pricing playbook slide" src="${image}"></div>
     <div class="social-details-social-counts">
       <span class="social-details-social-counts__reactions-count">128</span>
@@ -224,25 +232,31 @@ function linkedInFeedHtml() {
       <span>·</span>
       <span class="social-details-social-counts__comments">24 comments</span>
     </div>
-  </article>
-
-  <article class="feed-shared-update-v2" data-urn="urn:li:activity:7410000000000000002">
-    <div class="update-components-actor">
-      <a href="https://www.linkedin.com/in/daniel-okafor/"><span class="avatar" style="background:#0f766e">DO</span></a>
-      <a class="update-components-actor__meta" href="https://www.linkedin.com/in/daniel-okafor/">
-        <span class="update-components-actor__name">Daniel Okafor</span>
-        <span class="update-components-actor__description">Engineering lead, platform teams</span>
-      </a>
-      <span class="time">5h</span>
+    <div class="comments-comment-item" id="replaceableComment_urn:li:comment:(activity:7410000000000000001,7410000000000000099)">
+      <div data-testid="expandable-text-box">COMMENT TEXT SHOULD NEVER BE CAPTURED WITH THE POST.</div>
     </div>
-    <div class="update-components-text">We cut p95 latency by 40% by moving image resizing to an edge worker. The thumbnail pipeline is finally boring to operate. #PlatformEngineering</div>
+  </div>
+
+  <div role="listitem">
+    <h2 class="sr-only">Feed post</h2>
+    <div data-sdui-anchor-id="feed-header-urn:li:activity:7410000000000000002-0">
+      <div class="update-components-actor">
+        <a href="https://www.linkedin.com/in/daniel-okafor/"><span class="avatar" style="background:#0f766e">DO</span></a>
+        <a class="update-components-actor__meta" href="https://www.linkedin.com/in/daniel-okafor/">
+          <span class="update-components-actor__name">Daniel Okafor</span>
+          <span class="update-components-actor__description">Engineering lead, platform teams</span>
+        </a>
+        <button type="button" class="post-menu" aria-label="Open control menu for post by Daniel Okafor">…</button>
+      </div>
+    </div>
+    <div data-testid="expandable-text-box" class="update-components-text">We cut p95 latency by 40% by moving image resizing to an edge worker. The thumbnail pipeline is finally boring to operate. #PlatformEngineering</div>
     <div class="social-details-social-counts">
       <span class="social-details-social-counts__reactions-count">64</span>
       <span>reactions</span>
       <span>·</span>
       <span class="social-details-social-counts__comments">9 comments</span>
     </div>
-  </article>
+  </div>
 </main>
 </body>
 </html>`;
@@ -443,9 +457,14 @@ async function main() {
           }
         });
         await linkedinPage.goto('https://www.linkedin.com/feed/', { waitUntil: 'domcontentloaded' });
-        await linkedinPage.waitForSelector('article.feed-shared-update-v2');
+        await linkedinPage.waitForSelector('[data-testid="mainFeed"] [role="listitem"]');
         await linkedinPage.bringToFront();
-        assertEqual(await linkedinPage.locator('article.feed-shared-update-v2').count(), 2, 'feed has two posts');
+        assertEqual(await linkedinPage.locator('[data-testid="mainFeed"] [role="listitem"]').count(), 2, 'feed has two posts');
+        await pollUntil(
+          () => linkedinPage.evaluate(() => document.querySelectorAll('[data-testid="mainFeed"] [role="listitem"] [data-postvault-ui]').length === 2),
+          'both mock feed posts get an inline Save to PostVault button',
+        );
+        await linkedinPage.screenshot({ path: path.join(SHOTS_DIR, 'e2e-feed-inline-actions.png') });
       });
 
       await step('Dashboard tab loads the extension UI', async () => {
@@ -461,7 +480,7 @@ async function main() {
         assert((await dashboard.title()).includes('PostVault'), 'dashboard title');
       });
 
-      await step('Toolbar action opens the side panel and it lists both posts', async () => {
+      await step('Toolbar action opens the side panel and reports LinkedIn connected without a scanner', async () => {
         // Bring LinkedIn to the front first (the fresh-install dashboard tab may have stolen focus).
         await linkedinPage.bringToFront();
         await sleep(150);
@@ -492,7 +511,6 @@ async function main() {
         });
         await raw.send('Runtime.enable', {}, sidepanelSession);
         await raw.send('Page.enable', {}, sidepanelSession);
-        pageErrors.push(...[]);
         // Expose side panel console errors through the same error bucket.
         const recordSidepanelError = (message) => {
           if (!message.includes('[sidepanel]')) pageErrors.push(`[sidepanel] ${message}`);
@@ -513,76 +531,52 @@ async function main() {
           async text() {
             return this.evaluate('document.body.innerText');
           },
-          async setValue(selector, value) {
-            return this.evaluate(`(() => {
-              const el = document.querySelector(${jsString(selector)});
-              if (!el) throw new Error('Missing element ${selector.replace(/'/g, "\\'")}');
-              const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-              Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, ${jsString(value)});
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-              return true;
-            })()`);
-          },
-          async click(selector) {
-            return this.evaluate(`(() => {
-              const el = document.querySelector(${jsString(selector)});
-              if (!el) throw new Error('Missing element ${selector.replace(/'/g, "\\'")}');
-              el.click();
-              return true;
-            })()`);
-          },
-          async clickByText(selector, text) {
-            return this.evaluate(`(() => {
-              const els = Array.from(document.querySelectorAll(${jsString(selector)}));
-              const el = els.find((node) => (node.textContent || '').includes(${jsString(text)}));
-              if (!el) throw new Error('Missing element with text: ' + ${jsString(text)});
-              el.click();
-              return (el.textContent || '').trim().slice(0, 80);
-            })()`);
-          },
           async screenshot(name) {
             const shot = await raw.send('Page.captureScreenshot', { format: 'png' }, sidepanelSession);
             await writeFile(path.join(SHOTS_DIR, name), Buffer.from(shot.data, 'base64'));
           },
         };
 
-        // The panel initially sees the dashboard tab; bring LinkedIn to the front so it rescans.
+        // The panel initially sees the dashboard tab; bring LinkedIn to the front so it checks again.
         await linkedinPage.bringToFront();
         await sleep(400);
-        await sidepanel.waitFor("document.body.innerText.includes('LinkedIn connected')", 'LinkedIn connected context', 10_000).catch(async () => {
-          await sidepanel.click('[aria-label="Rescan this page"]');
-        });
-        await sidepanel.waitFor("document.querySelectorAll('.sp-post').length === 2", 'two posts listed');
-        const scanText = await sidepanel.text();
-        for (const expected of ['LinkedIn connected · 2 posts on screen', 'Maya Chen', 'Head of Product at Northstar Labs', 'Daniel Okafor', 'Engineering lead, platform teams', 'Pricing experiments taught us more', 'image']) {
-          // "image" is rendered in the media pill as "Image" with an icon; compare case-insensitively.
-          assert(scanText.toLowerCase().includes(expected.toLowerCase()), `side panel scan text contains "${expected}"`);
-        }
-        await sidepanel.screenshot('e2e-sp-scan.png');
+        await sidepanel.waitFor("document.body.innerText.includes('Connected to LinkedIn.')", 'LinkedIn connected context', 10_000);
+        const sidePanelText = await sidepanel.text();
+        assert(!/Visible on this page|What caught your eye|Rescan this page|Save this page as a link/i.test(sidePanelText), 'old page scanner UI is gone');
+        assert(sidePanelText.includes(`v${PACKAGE_VERSION}`), `side panel shows version v${PACKAGE_VERSION}`);
+        assert(/recent saves/i.test(sidePanelText), 'side panel shows the Recent saves section');
+        assert(sidePanelText.includes('No saves yet'), 'empty Recent saves list shows the compact empty message');
+        await sidepanel.screenshot('e2e-sp-connected.png');
       });
 
-      // ---------------------------------------------------------------------
-      // Save post 1 through the editor (screenshot + notes + task + reminder)
-      // ---------------------------------------------------------------------
-      await step('Editor captures a cropped screenshot of the selected post', async () => {
-        await sidepanel.evaluate("document.querySelectorAll('.sp-post-main')[0].click()");
-        await sidepanel.waitFor("document.body.innerText.includes('Keep this post.')", 'editor open');
-        await sidepanel.waitFor("document.querySelector('.sp-shot--ready, .sp-shot--error')", 'screenshot capture finished', 20_000);
-        const shotState = await sidepanel.evaluate("document.querySelector('.sp-shot--ready') ? 'ready' : (document.querySelector('.sp-shot--error')?.innerText || 'error')");
-        assertEqual(shotState, 'ready', 'screenshot captured in editor');
-        const preview = await sidepanel.evaluate("(() => { const img = document.querySelector('.sp-shot--ready img'); return img ? { w: img.naturalWidth, h: img.naturalHeight, alt: img.alt } : null; })()");
-        assert(preview && preview.w > 300 && preview.h > 200, `screenshot preview has real dimensions (${JSON.stringify(preview)})`);
-      });
+      const clickInlineSave = async (author) => {
+        const card = linkedinPage.locator('[role="listitem"]', { hasText: author }).first();
+        await pollUntil(
+          () => card.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))),
+          `inline Save to PostVault button for ${author}`,
+        );
+        await card.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
+        return card;
+      };
 
-      await step('Saving the post stores notes, task, reminder and tags in IndexedDB', async () => {
-        await sidepanel.setValue('#sp-note', 'Compare this packaging test with our Q3 pricing review. Follow up with the growth squad.');
-        await sidepanel.setValue('#sp-comment', 'The value metric point is the real insight — worth sharing with the team.');
-        await sidepanel.setValue('[aria-label="Task title"]', 'Draft pricing follow-up');
-        await sidepanel.clickByText('.sp-quick-dates .chip', 'Tomorrow, 9 AM');
-        await sidepanel.setValue('#sp-tags', 'Pricing Review, My Research');
-        await sidepanel.waitFor("document.querySelector('.sp-reminder-hint')", 'reminder hint appears');
-        await sidepanel.clickByText('.sp-savebar button[type="submit"]', 'Save to vault');
-        await sidepanel.waitFor("document.body.innerText.includes('Saved to your vault.')", 'saved confirmation', 15_000);
+      const inlineStatus = (card) =>
+        card.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent ?? '');
+
+      const noticeText = () =>
+        linkedinPage.evaluate(() => document.querySelector('[data-postvault-notice]')?.shadowRoot?.querySelector('.pv-notice')?.textContent ?? '');
+      const noticeKind = () =>
+        linkedinPage.evaluate(() => document.querySelector('[data-postvault-notice]')?.shadowRoot?.querySelector('.pv-notice')?.getAttribute('data-kind') ?? '');
+
+      // ---------------------------------------------------------------------
+      // Save post 1 through the inline button (text + links + screenshot)
+      // ---------------------------------------------------------------------
+      await step('Inline Save to PostVault captures post text, resolved links and a cropped screenshot', async () => {
+        await linkedinPage.bringToFront();
+        const mayaCard = await clickInlineSave('Maya Chen');
+        await pollUntil(async () => (await inlineStatus(mayaCard)).includes('Saved to your local library.'), 'inline save reports success', { timeout: 15_000 });
+        const statusText = await inlineStatus(mayaCard);
+        assert(!/Screenshot unavailable/i.test(statusText), `inline save did not report a missing screenshot (${statusText})`);
+        assert(!/missing:/i.test(statusText), `complete inline capture did not report missing fields (${statusText})`);
 
         const saved = await pollUntil(
           async () => {
@@ -595,27 +589,158 @@ async function main() {
         const item = saved.items[0];
         assertEqual(item.author.name, 'Maya Chen', 'author name');
         assertEqual(item.author.headline, 'Head of Product at Northstar Labs', 'author headline');
+        assertEqual(item.author.profileUrl, 'https://www.linkedin.com/in/maya-chen/', 'author profile URL');
         assertEqual(item.kind, 'post', 'kind');
         assertEqual(item.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000001/', 'canonical post URL');
         assertEqual(item.postUrn, 'urn:li:activity:7410000000000000001', 'post URN');
-        assert(item.text.includes('Pricing experiments taught us more about activation'), 'post text captured');
-        assertEqual(item.note, 'Compare this packaging test with our Q3 pricing review. Follow up with the growth squad.', 'note');
-        assertEqual(item.comment, 'The value metric point is the real insight — worth sharing with the team.', 'comment');
-        assertEqual(item.task?.title, 'Draft pricing follow-up', 'task title');
-        assert(item.task && item.task.done === false, 'task starts open');
-        assert(typeof item.reminderAt === 'number' && item.reminderAt > Date.now(), 'reminder is in the future');
-        assertEqual(item.reminderNotifiedAt, null, 'reminder not yet notified');
-        assertEqual(JSON.stringify(item.manualTags), JSON.stringify(['Pricing Review', 'My Research']), 'manual tags');
+        assert(item.text.includes('Pricing experiments taught us more about activation'), 'full post text captured');
+        assert(item.text.includes('A lesson for next steps'), 'post text keeps the complete ending');
+        assert(!item.text.includes('COMMENT TEXT'), 'post text excludes nested comments');
+        assertEqual(
+          JSON.stringify(item.links),
+          JSON.stringify(['https://guides.example.org/pricing-playbook?ref=li', 'https://tools.example.net/library?ref=post']),
+          'outbound links resolve LinkedIn safety redirects and keep direct destinations',
+        );
+        assert(!item.links.some((link) => link.includes('/safety/go/')), 'stored links do not keep LinkedIn redirect wrappers');
+        assertEqual(item.manualTags.length, 0, 'inline save does not invent manual tags');
         assertEqual(item.hasScreenshot, true, 'has screenshot flag');
-        assert(item.screenshot && item.screenshot.width > 300 && item.screenshot.height > 200, 'screenshot metadata recorded');
-        assertEqual(saved.shots.length, 1, 'screenshot blob stored');
+        assert(item.screenshot && item.screenshot.width > 300 && item.screenshot.height > 200, `screenshot metadata recorded (${JSON.stringify(item.screenshot)})`);
+        assertEqual(saved.shots.length, 1, 'screenshot blob stored with the inline save');
+        assertEqual(saved.shots[0].id, item.id, 'screenshot belongs to the saved post');
         assert(saved.shots[0].blobSize > 2000, 'screenshot blob has data');
-        assert(!item.autoTags.some((tag) => tag.label === 'DevOps'), 'DevOps is not tagged before OCR finishes');
-        assert(item.autoTags.some((tag) => tag.label === 'Pricing' && tag.source === 'hashtag'), 'hashtag auto tag present');
-        assert(item.autoTags.some((tag) => tag.label === 'SaaS'), 'topic auto tag present');
-        assertEqual(JSON.stringify(item.categories), JSON.stringify(['Learning', 'Action/Task']), 'local rules assign multiple categories on capture');
-        assertEqual(item.ai.status, 'idle', 'automatic categories do not require or run AI');
+        assertEqual(JSON.stringify(item.categories), JSON.stringify(['Learning', 'Action/Task']), 'local rules assign categories on inline capture');
         globalThis.__mayaId = item.id;
+
+        // Successful inline save shows a transient top-right notice naming the author.
+        await pollUntil(async () => (await noticeText()) === 'Post by "Maya Chen" was captured', 'capture notice names Maya Chen');
+        assertEqual(await noticeKind(), 'captured', 'capture notice uses the captured style');
+
+        // The open side panel live-refreshes and shows a low-res screenshot thumbnail.
+        await sidepanel.waitFor("document.querySelectorAll('.sp-recent-row').length === 1", 'side panel shows the first recent save');
+        await pollUntil(
+          () =>
+            sidepanel.evaluate(`(() => {
+              const row = document.querySelector('.sp-recent-row');
+              const img = row?.querySelector('img[data-thumbnail]');
+              return Boolean(
+                row &&
+                /Maya Chen/.test(row.textContent ?? '') &&
+                /Pricing experiments taught us more about activation/.test(row.textContent ?? '') &&
+                img &&
+                img.complete &&
+                img.naturalWidth > 0 &&
+                img.naturalHeight > 0 &&
+                img.src.startsWith('data:image/jpeg;base64,') &&
+                img.naturalWidth <= 112
+              );
+            })()`),
+          'recent save row shows a low-res post screenshot thumbnail, author, excerpt and save time',
+        );
+        await sidepanel.screenshot('e2e-sp-recent-one.png');
+      });
+
+      await step('Capture confirmation notice auto-dismisses; duplicate saves report already saved', async () => {
+        await linkedinPage.bringToFront();
+        await pollUntil(async () => (await noticeText()) === '', 'capture notice auto-dismisses after a few seconds', { timeout: 6000 });
+
+        // A second post element pointing at the same activity URN resolves as a duplicate.
+        await linkedinPage.evaluate(() => {
+          const duplicate = document.createElement('article');
+          duplicate.id = 'duplicate-maya';
+          duplicate.className = 'feed-shared-update-v2';
+          duplicate.setAttribute('data-urn', 'urn:li:activity:7410000000000000001');
+          duplicate.innerHTML = `
+            <div class="update-components-actor">
+              <a class="update-components-actor__meta" href="https://www.linkedin.com/in/maya-chen/">
+                <span class="update-components-actor__name">Maya Chen</span>
+                <span class="update-components-actor__description">Head of Product at Northstar Labs</span>
+              </a>
+            </div>
+            <div class="update-components-text">Pricing experiments taught us more about activation than any roadmap review. <a href="https://guides.example.org/pricing-playbook?ref=li">Read the guide</a></div>`;
+          document.querySelector('main')?.append(duplicate);
+        });
+        const duplicateCard = linkedinPage.locator('#duplicate-maya');
+        await pollUntil(() => duplicateCard.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))), 'duplicate post copy gets its own inline button');
+        await duplicateCard.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
+        await pollUntil(
+          () => duplicateCard.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.startsWith('Already saved')),
+          'duplicate inline save reports already saved',
+        );
+        await pollUntil(async () => (await noticeText()) === 'Post by "Maya Chen" was already saved', 'duplicate notice names the author and says already saved');
+        const duplicateNoticeShownAt = Date.now();
+        assertEqual(await noticeKind(), 'already-saved', 'duplicate notice uses the neutral already-saved style');
+        assertEqual((await readDb(dashboard)).items.length, 1, 'duplicate notice does not create a second item');
+        // The notice stays visible for ~2s, then fades for ~0.25s before its text clears.
+        await sleep(1400);
+        assertEqual(await noticeText(), 'Post by "Maya Chen" was already saved', 'capture notice is still visible after 1.4s');
+        await pollUntil(async () => (await noticeText()) === '', 'capture notice clears after the 2s visible + 0.25s fade window', { timeout: 4000, interval: 50 });
+        const noticeVisibleMs = Date.now() - duplicateNoticeShownAt;
+        assert(noticeVisibleMs >= 1950 && noticeVisibleMs <= 3200, `capture notice uses the short 2s + 0.25s timing (${noticeVisibleMs}ms)`);
+        await linkedinPage.evaluate(() => document.getElementById('duplicate-maya')?.remove());
+      });
+
+      await step('Clicking a recent-save row opens that post in the dashboard drawer', async () => {
+        const [openedByRecent] = await Promise.all([
+          context.waitForEvent('page'),
+          sidepanel.evaluate("document.querySelector('.sp-recent-row')?.click()"),
+        ]);
+        watchPage(openedByRecent, 'recent-open');
+        await openedByRecent.waitForSelector('.dash');
+        await openedByRecent.waitForSelector('.drawer', { timeout: 10_000 });
+        await openedByRecent.waitForFunction(() => !document.querySelector('.app-loading'));
+        const drawerText = await openedByRecent.locator('.drawer').innerText();
+        assert(/Maya Chen/.test(drawerText), 'recent-save click opens the dashboard drawer for that post');
+        assert(/Pricing experiments taught us more about activation/.test(drawerText), 'dashboard drawer shows the saved post text');
+        await openedByRecent.close();
+        await linkedinPage.bringToFront();
+      });
+
+      await step('Dashboard drawer exposes post text and links, then saves notes, task, reminder and manual tags', async () => {
+        await dashboard.bringToFront();
+        await dashboard.waitForSelector('.card');
+        await dashboard.waitForFunction(() => document.querySelectorAll('.card').length === 1);
+        await dashboard.locator('.card', { hasText: 'Maya Chen' }).locator('.card-open').click();
+        await dashboard.waitForSelector('.drawer');
+        const drawerBefore = await dashboard.locator('.drawer').innerText();
+        for (const expected of [
+          'Post text',
+          'Pricing experiments taught us more about activation',
+          'Links in this post',
+          'https://guides.example.org/pricing-playbook?ref=li',
+          'https://tools.example.net/library?ref=post',
+        ]) {
+          assert(drawerBefore.includes(expected), `drawer shows "${expected}"`);
+        }
+        assert(!drawerBefore.includes('/safety/go/'), 'drawer links are resolved destinations');
+
+        await dashboard.locator('#drawer-note').fill('Compare this packaging test with our Q3 pricing review. Follow up with the growth squad.');
+        await dashboard.locator('#drawer-comment').fill('The value metric point is the real insight — worth sharing with the team.');
+        await dashboard.locator('.drawer [aria-label="Task title"]').fill('Draft pricing follow-up');
+        await dashboard.locator('.drawer-reminder-chips .chip', { hasText: 'Tomorrow, 9 AM' }).click();
+        await dashboard.waitForSelector('.drawer-reminder-hint');
+        await dashboard.locator('.tag-add-input').fill('Pricing Review, My Research');
+        await dashboard.locator('.tag-add-input').press('Enter');
+        await pollUntil(
+          async () => {
+            const item = (await readDb(dashboard)).items.find((entry) => entry.id === globalThis.__mayaId);
+            return item?.manualTags.includes('Pricing Review') && item.manualTags.includes('My Research');
+          },
+          'manual tags persist from the drawer',
+          { timeout: 5000 },
+        );
+        await dashboard.waitForSelector('.drawer-savebar');
+        await dashboard.locator('.drawer-savebar button', { hasText: 'Save changes' }).click();
+        await dashboard.waitForSelector('.drawer-savebar', { state: 'detached' });
+        await pollUntil(
+          async () => {
+            const item = (await readDb(dashboard)).items.find((entry) => entry.id === globalThis.__mayaId);
+            return item && item.note.includes('Compare this packaging test') && item.comment.includes('value metric point') && item.task?.title === 'Draft pricing follow-up' && item.task.done === false && item.reminderAt > Date.now() && item.reminderNotifiedAt === null;
+          },
+          'drawer notes, task and reminder persist',
+          { timeout: 5000 },
+        );
+        await dashboard.keyboard.press('Escape');
+        await dashboard.waitForSelector('.drawer', { state: 'detached' });
       });
 
       await step('Background on-device OCR reads the screenshot and adds OCR tags', async () => {
@@ -638,13 +763,14 @@ async function main() {
         const devops = withOcr.autoTags.find((tag) => tag.label === 'DevOps');
         assert(devops && devops.source === 'ocr', 'DevOps auto tag comes from OCR');
         assert(withOcr.autoTags.some((tag) => tag.label === 'Pricing' && tag.source === 'hashtag'), 'hashtag tags survive OCR re-tagging');
-        await sidepanel.waitFor("document.body.innerText.includes('Text read from screenshot')", 'side panel shows OCR text', 10_000);
-        await sidepanel.waitFor("document.body.innerText.includes('DevOps')", 'side panel shows OCR-derived DevOps tag', 10_000);
-        const savedText = await sidepanel.text();
-        assert(savedText.includes('Draft pricing follow-up'), 'saved view shows task');
-        assert(savedText.includes('Reminder ·'), 'saved view shows reminder');
-        assert(savedText.includes('Pricing Review'), 'saved view shows manual tag');
-        assert(savedText.includes('Captured'), 'saved view shows captured badge');
+        await dashboard.bringToFront();
+        await dashboard.waitForFunction(() => document.querySelector('.card')?.innerText.includes('Text indexed'), null, { timeout: 10_000 });
+        const cardText = await dashboard.locator('.card', { hasText: 'Maya Chen' }).innerText();
+        assert(cardText.includes('Pricing experiments taught us more'), 'dashboard card still shows post text alongside the screenshot');
+        assert(cardText.includes('Compare this packaging test'), 'dashboard card shows the saved note');
+        assert(cardText.includes('Draft pricing follow-up'), 'dashboard card shows the task');
+        assert(cardText.includes('Pricing Review') && cardText.includes('My Research'), 'dashboard card shows manual tags');
+        assert(/Text indexed/.test(cardText), 'dashboard card reflects completed OCR live');
       });
 
       await step('Reminder alarm is scheduled in the service worker', async () => {
@@ -657,18 +783,14 @@ async function main() {
         assert(Math.abs(alarm.scheduledTime - item.reminderAt) < 60_000, 'alarm time matches reminderAt');
       });
 
-      await step('"Open in dashboard" opens the saved item in the detail drawer', async () => {
-        const before = new Set(context.pages());
-        await sidepanel.clickByText('.sp-saved-actions button', 'Open in dashboard');
-        const opened = await pollUntil(
-          async () => context.pages().find((page) => !before.has(page) && page.url().includes('dashboard.html')),
-          'dashboard tab opened from side panel',
-          { timeout: 10_000 },
-        );
-        watchPage(opened, 'dashboard-item');
-        await opened.waitForSelector('.drawer', { timeout: 10_000 });
+      await step('Dashboard drawer shows the saved screenshot, OCR text, task, notes and resolved links', async () => {
+        const opened = dashboard;
+        await opened.bringToFront();
+        await opened.locator('.card', { hasText: 'Maya Chen' }).locator('.card-open').click();
+        await opened.waitForSelector('.drawer');
+        await opened.waitForFunction(() => document.querySelector('.drawer .drawer-shot img')?.complete, null, { timeout: 10_000 });
         const drawerText = await opened.locator('.drawer').innerText();
-        for (const expected of ['Maya Chen', 'Head of Product at Northstar Labs', 'Pricing Review', 'My Research', 'DevOps', 'KUBERNETES', 'Text in this screenshot']) {
+        for (const expected of ['Maya Chen', 'Head of Product at Northstar Labs', 'Pricing Review', 'My Research', 'DevOps', 'KUBERNETES', 'Text in this screenshot', 'Post text', 'https://guides.example.org/pricing-playbook?ref=li']) {
           assert(drawerText.includes(expected), `drawer shows "${expected}"`);
         }
         const noteValue = await opened.locator('#drawer-note').inputValue();
@@ -690,44 +812,63 @@ async function main() {
         await opened.waitForSelector('.drawer', { state: 'detached' });
         await opened.screenshot({ path: path.join(SHOTS_DIR, 'e2e-dashboard-drawer-closed.png') });
 
-        // Re-open the drawer from the card for screenshot + inline edit later; keep page reference.
         globalThis.__openedDash = opened;
       });
 
       // ---------------------------------------------------------------------
-      // Quick-save post 2 and check live dashboard refresh
+      // Inline-save post 2 and check live dashboard refresh
       // ---------------------------------------------------------------------
-      await step('Quick-saving the second post adds it live to the dashboard', async () => {
+      await step('Saving the second post inline captures it live in the dashboard', async () => {
         const dashboardItemPage = globalThis.__openedDash;
         await linkedinPage.bringToFront();
-        await sidepanel.clickByText('.sp-saved-actions button', 'Save another post');
-        await sidepanel.waitFor("document.querySelectorAll('.sp-post').length === 2", 'scan list after save another');
-        await sidepanel.waitFor("document.querySelectorAll('.sp-post.is-saved').length === 1", 'first post marked saved');
-        const quickLabel = await sidepanel.evaluate("document.querySelector('.sp-quick')?.getAttribute('aria-label') || ''");
-        assert(quickLabel.includes('Daniel'), `quick-save button targets Daniel (${quickLabel})`);
-        await sidepanel.click('.sp-quick');
-        await sidepanel.waitFor("document.body.innerText.includes('Saved to your vault.')", 'quick save confirmation', 15_000);
+        const danielCard = await clickInlineSave('Daniel Okafor');
+        let lastDanielStatus = '';
+        try {
+          await pollUntil(async () => {
+            lastDanielStatus = await inlineStatus(danielCard);
+            return lastDanielStatus.includes('Saved; missing: outbound links.');
+          }, 'Daniel inline save reports success with its one missing field', { timeout: 15_000 });
+        } catch (error) {
+          throw new Error(`${error.message} (last status: ${JSON.stringify(lastDanielStatus)})`);
+        }
+        const danielStatus = await inlineStatus(danielCard);
+        assert(!/Screenshot unavailable/i.test(danielStatus), `Daniel inline save captured a screenshot (${danielStatus})`);
+        assert(!/post text|author|source URL/i.test(danielStatus), `Daniel capture keeps text, author and source URL (${danielStatus})`);
 
-        await pollUntil(
+        const dbWithDaniel = await pollUntil(
           async () => {
             const db = await readDb(dashboard);
-            if (db.items.length !== 2) return false;
+            if (db.items.length !== 2) return null;
             const daniel = db.items.find((item) => item.author.name === 'Daniel Okafor');
-            return daniel && daniel.hasScreenshot && daniel.ocr.status === 'done' ? db : false;
+            return daniel && daniel.hasScreenshot ? db : null;
           },
-          'second item saved and OCR finished',
-          { timeout: 90_000, interval: 500 },
+          'second inline-saved item is stored with its screenshot',
+          { timeout: 15_000, interval: 500 },
         );
-        const db = await readDb(dashboard);
-        const daniel = db.items.find((item) => item.author.name === 'Daniel Okafor');
+        const daniel = dbWithDaniel.items.find((item) => item.author.name === 'Daniel Okafor');
         assert(daniel, 'Daniel item stored');
         assert(daniel.text.includes('We cut p95 latency by 40%'), 'Daniel post text captured');
-        assert(daniel.autoTags.some((tag) => tag.label === 'Platform Engineering'), 'Daniel hashtag auto tagged');
-        assertEqual(daniel.manualTags.length, 0, 'quick save has no manual tags');
-        assertEqual(db.shots.length, 2, 'two screenshot blobs stored');
+        assertEqual(daniel.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/', 'Daniel canonical post URL');
+        assertEqual(daniel.manualTags.length, 0, 'inline save has no manual tags');
+        assertEqual(dbWithDaniel.shots.length, 2, 'two screenshot blobs stored');
         globalThis.__danielId = daniel.id;
 
-        // The dashboard that was opened earlier should live-refresh to show both cards.
+        // Wait for local OCR to finish on Daniel's screenshot too.
+        const withDanielOcr = await pollUntil(
+          async () => {
+            const db = await readDb(dashboard);
+            const item = db.items.find((entry) => entry.id === globalThis.__danielId);
+            return item && (item.ocr.status === 'done' || item.ocr.status === 'error') ? item : null;
+          },
+          'Daniel OCR processing to finish',
+          { timeout: 90_000, interval: 500 },
+        );
+        assertEqual(withDanielOcr.ocr.status, 'done', `Daniel OCR succeeded${withDanielOcr.ocr.error ? ` (error: ${withDanielOcr.ocr.error})` : ''}`);
+        const danielFinal = (await readDb(dashboard)).items.find((entry) => entry.id === globalThis.__danielId);
+        assert(danielFinal.autoTags.some((tag) => tag.label === 'Platform Engineering'), 'Daniel hashtag auto tagged');
+        assertEqual(danielFinal.manualTags.length, 0, 'Daniel still has no manual tags');
+
+        // The dashboard opened earlier should live-refresh to show both cards.
         await dashboardItemPage.waitForFunction(() => document.querySelectorAll('.card').length === 2, null, { timeout: 10_000 });
         await dashboardItemPage.bringToFront();
         await dashboardItemPage.screenshot({ path: path.join(SHOTS_DIR, 'e2e-dashboard-library.png'), fullPage: false });
@@ -763,7 +904,6 @@ async function main() {
           await writeFile(path.join(SHOTS_DIR, `e2e-stored-${entry.id}.${ext}`), Buffer.from(entry.data, 'base64'));
           console.log(`      stored screenshot ${entry.id}: ${entry.width}x${entry.height} ${entry.mime}`);
         }
-
       });
 
       // ---------------------------------------------------------------------
@@ -891,6 +1031,14 @@ async function main() {
           return item?.categoryOverrides?.include?.includes('Job Opportunity');
         }, 'manual job assignment persisted');
         await pollUntil(async () => !(await jobs.isDisabled()), 'category save finishes');
+        const events = page.locator('.category-option', { hasText: 'Event' }).locator('input');
+        assert(!(await events.isChecked()), 'Event starts unassigned');
+        await events.click();
+        await pollUntil(async () => {
+          const item = (await readDb(page)).items.find((entry) => entry.id === globalThis.__mayaId);
+          return item?.categoryOverrides?.include?.includes('Event');
+        }, 'manual event assignment persisted');
+        await pollUntil(async () => !(await events.isDisabled()), 'event category save finishes');
         await learning.click();
         await pollUntil(async () => {
           const item = (await readDb(page)).items.find((entry) => entry.id === globalThis.__mayaId);
@@ -902,14 +1050,14 @@ async function main() {
         await page.waitForSelector('.drawer-savebar', { state: 'detached' });
         await pollUntil(async () => {
           const item = (await readDb(page)).items.find((entry) => entry.id === globalThis.__mayaId);
-          return item && JSON.stringify(item.categories) === JSON.stringify(['Action/Task', 'Job Opportunity']) && item.categoryOverrides?.exclude?.includes('Learning');
+          return item && JSON.stringify(item.categories) === JSON.stringify(['Action/Task', 'Job Opportunity', 'Event']) && item.categoryOverrides?.exclude?.includes('Learning');
         }, 'owner categories survive a fresh local classification pass');
 
         await page.reload();
         await page.waitForSelector('.dash');
         await page.waitForFunction(() => !document.querySelector('.app-loading'), null, { timeout: 10_000 });
         const reloaded = (await readDb(page)).items.find((entry) => entry.id === globalThis.__mayaId);
-        assertEqual(JSON.stringify(reloaded.categories), JSON.stringify(['Action/Task', 'Job Opportunity']), 'manual include/exclude survives dashboard reload');
+        assertEqual(JSON.stringify(reloaded.categories), JSON.stringify(['Action/Task', 'Job Opportunity', 'Event']), 'manual include/exclude survives dashboard reload');
 
         await page.locator('.sidebar-link', { hasText: 'Action/Task' }).click();
         await page.waitForSelector('.card');
@@ -918,6 +1066,12 @@ async function main() {
         await page.locator('.sidebar-link', { hasText: 'Job Opportunity' }).click();
         await page.waitForSelector('.card');
         assertEqual(await page.locator('.card').count(), 1, 'Job Opportunity view includes the manually assigned post');
+        await page.locator('.sidebar-link', { hasText: 'Event' }).click();
+        await page.waitForSelector('.card');
+        assertEqual(await page.locator('.card').count(), 1, 'Event view includes the manually assigned post');
+        assert((await page.locator('.card').innerText()).includes('Maya Chen'), 'Event view opens the captured item');
+        await page.locator('.sidebar-link', { hasText: 'Job Opportunity' }).click();
+        await page.waitForSelector('.card');
         await page.locator('.card-open').click();
         await page.waitForSelector('.drawer');
         assert((await page.locator('.drawer').innerText()).includes('Maya Chen'), 'category result opens the saved record');
@@ -1025,6 +1179,7 @@ async function main() {
       await step('Settings modal shows accurate stats and closes with Escape', async () => {
         const page = globalThis.__openedDash;
         await page.locator('.sidebar-link', { hasText: 'Library' }).click();
+        if (await page.locator('.active-tag').count()) await page.locator('.active-tag').click();
         await page.locator('.sidebar-settings').click();
         await page.waitForSelector('.settings-card');
         const stats = await page.locator('.settings-stat').allInnerTexts();
@@ -1034,6 +1189,8 @@ async function main() {
         assert(/1\s+Active reminders/.test(flat), `settings shows 1 active reminder (${flat})`);
         assert(/2\s+OCR indexed/.test(flat), `settings shows 2 OCR indexed (${flat})`);
         assert((await page.locator('#ai-base-url').inputValue()).includes('api.openai.com'), 'AI base URL has default');
+        const aboutText = await page.locator('.settings-about').innerText();
+        assert(aboutText.includes(`PostVault ${PACKAGE_VERSION}`), `settings about shows PostVault ${PACKAGE_VERSION}`);
         await page.screenshot({ path: path.join(SHOTS_DIR, 'e2e-dashboard-settings.png') });
         await page.keyboard.press('Escape');
         await page.waitForSelector('.settings-card', { state: 'detached' });
@@ -1096,6 +1253,7 @@ async function main() {
           'partial capture names each missing field',
         );
         await pollUntil(async () => (await readDb(dashboard)).items.length === 4, 'partial item retains its captured source URL');
+        await pollUntil(async () => (await noticeText()) === 'Post captured', 'capture notice falls back to neutral wording without an author');
         db = await readDb(dashboard);
         const partialItem = db.items.find((item) => item.postUrn === 'urn:li:activity:7410000000000000004');
         assert(partialItem && partialItem.url && !partialItem.text && partialItem.links?.length === 0, 'partial item preserves source URL without inventing post content');
@@ -1107,6 +1265,8 @@ async function main() {
           () => emptyPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Nothing was saved.')),
           'empty capture shows failure feedback',
         );
+        await pollUntil(async () => (await noticeKind()) === 'error', 'failed capture shows the error notice instead of a captured notice');
+        assertEqual(await noticeText(), 'Could not save this post', 'failure notice does not falsely claim a capture');
         await sleep(250);
         assertEqual((await readDb(dashboard)).items.length, 4, 'empty capture does not create an item');
 
@@ -1137,18 +1297,29 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
             <div class="live-post" data-live-post="4">
               <div class="dynamic-branch"><div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298309-0"></div></div>
               <div class="dynamic-body"><div data-testid="expandable-text-box">Text only post with no author in its header.</div></div>
+            </div>
+            <div class="live-post feed-shared-update-v2" data-live-post="5">
+              <div class="update-components-actor">
+                <a class="update-components-actor__meta" href="https://www.linkedin.com/in/permalink-author/">
+                  <span class="update-components-actor__name">Permalink Author</span>
+                </a>
+              </div>
+              <div class="dynamic-body">
+                <div><a href="https://www.linkedin.com/posts/permalink-author_live-permalink-activity-7541166864115298310-XyZ/?utm_source=share">View post</a></div>
+                <div data-testid="expandable-text-box">Permalink-only live post with no header activity URN and a Join our webinar call to action.</div>
+              </div>
             </div>`;
           document.querySelector('main')?.append(wrapper);
         });
         const livePosts = linkedinPage.locator('#live-style-wrapper .live-post');
         await pollUntil(async () => {
           const states = await livePosts.evaluateAll((els) => els.map((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))));
-          return states.length === 4 && states.every(Boolean);
+          return states.length === 5 && states.every(Boolean);
         }, 'each live-style post gets its own save button');
         await pollUntil(async () => {
           // Each post owns exactly one action, and no action leaks into another post.
           const counts = await linkedinPage.evaluate(() => Array.from(document.querySelectorAll('#live-style-wrapper .live-post')).map((el) => el.querySelectorAll('[data-postvault-ui]').length));
-          return counts.length === 4 && counts.every((count) => count === 1);
+          return counts.length === 5 && counts.every((count) => count === 1);
         }, 'live-style posts have no duplicate save actions');
 
         const secondLive = livePosts.nth(1);
@@ -1160,12 +1331,353 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         assertEqual(liveItem.author.name, 'Second Author', 'live-style extraction associates the header author');
         assert(liveItem.text.includes('Second post long text') && !liveItem.text.includes("Diana's post"), 'live-style extraction keeps text with its own post');
         assertEqual(liveItem.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7541166864115298307/', 'live-style extraction builds source URL from activity ID');
+
+        const permalinkLive = livePosts.nth(4);
+        await permalinkLive.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
+        await pollUntil(async () => (await readDb(dashboard)).items.length === 6, 'permalink-only live post is persisted locally');
+        const permalinkDb = await readDb(dashboard);
+        const permalinkItem = permalinkDb.items.find((item) => item.postUrn === 'urn:li:activity:7541166864115298310');
+        assert(permalinkItem, 'live-style extraction derives the activity URN from a /posts/ permalink');
+        assertEqual(permalinkItem.author.name, 'Permalink Author', 'permalink-only post keeps its author');
+        assertEqual(
+          permalinkItem.url,
+          'https://www.linkedin.com/posts/permalink-author_live-permalink-activity-7541166864115298310-XyZ/',
+          'permalink-only post stores its canonical /posts/ source URL',
+        );
+        assert(
+          Array.isArray(permalinkItem.categories) && permalinkItem.categories.includes('Event'),
+          'live-style post with event wording is classified as Event',
+        );
         await linkedinPage.evaluate(() => document.getElementById('live-style-wrapper')?.remove());
       });
 
-      await step('Side panel reflects the final library state without errors', async () => {
+      await step('Recent saves list caps at 10 newest posts and keeps newest-first order', async () => {
+        await dashboard.bringToFront();
+        await dashboard.evaluate(
+          () =>
+            new Promise((resolve, reject) => {
+              const request = indexedDB.open('postvault', 1);
+              request.onerror = () => reject(request.error ?? new Error('IDB open failed'));
+              request.onsuccess = () => {
+                const db = request.result;
+                const tx = db.transaction('items', 'readwrite');
+                const store = tx.objectStore('items');
+                const base = Date.now() + 60_000;
+                for (let i = 1; i <= 7; i += 1) {
+                  const savedAt = base - (7 - i) * 1000;
+                  store.put({
+                    id: `seeded-recent-${i}`,
+                    kind: 'post',
+                    source: 'linkedin',
+                    url: `https://www.linkedin.com/feed/update/urn:li:activity:999000000000000000${i}/`,
+                    postUrn: `urn:li:activity:999000000000000000${i}`,
+                    author: { name: `Seeded Post ${i}` },
+                    text: `Seeded recent save number ${i} for cap and ordering check.`,
+                    savedAt,
+                    createdAt: savedAt,
+                    updatedAt: savedAt,
+                    note: '',
+                    comment: '',
+                    manualTags: [],
+                    autoTags: [],
+                    aiTags: [],
+                    dismissedTags: [],
+                    hasScreenshot: false,
+                    ocr: { status: 'skipped', text: '' },
+                    ai: { status: 'idle' },
+                  });
+                }
+                // Older item with hasScreenshot=true but no stored blob and an empty url:
+                // exercises the missing-screenshot fallback and URN URL backfill.
+                const missingShotAt = Date.now() - 86_400_000;
+                store.put({
+                  id: 'seeded-missing-shot',
+                  kind: 'post',
+                  source: 'linkedin',
+                  url: '',
+                  postUrn: 'urn:li:activity:9990000000000000099',
+                  author: { name: 'Missing Shot Author' },
+                  text: 'Seeded post with a missing screenshot blob and no stored URL.',
+                  savedAt: missingShotAt,
+                  createdAt: missingShotAt,
+                  updatedAt: missingShotAt,
+                  note: '',
+                  comment: '',
+                  manualTags: [],
+                  autoTags: [],
+                  aiTags: [],
+                  dismissedTags: [],
+                  hasScreenshot: true,
+                  screenshot: { id: 'seeded-missing-shot', width: 800, height: 400, mime: 'image/jpeg', bytes: 1234, capturedAt: missingShotAt },
+                  ocr: { status: 'skipped', text: '' },
+                  ai: { status: 'idle' },
+                });
+                tx.oncomplete = () => {
+                  db.close();
+                  resolve();
+                };
+                tx.onerror = () => reject(tx.error ?? new Error('IDB write failed'));
+              };
+            }),
+        );
+        // Simulate the panel regaining focus so it reloads the enlarged local library.
+        await sidepanel.evaluate("window.dispatchEvent(new Event('focus'))");
+        const snapshot = await pollUntil(
+          async () => {
+            const state = await sidepanel.evaluate(`(() => {
+              const rows = [...document.querySelectorAll('.sp-recent-row')];
+              return {
+                authors: rows.map((row) => row.querySelector('.sp-recent-author')?.textContent ?? ''),
+                thumbs: rows.map((row) => row.querySelector('.sp-recent-thumb')?.getAttribute('data-has-screenshot') ?? ''),
+                images: rows.map((row) => Boolean(row.querySelector('img[data-thumbnail]'))),
+                excerpt: rows[0]?.querySelector('.sp-recent-excerpt')?.textContent ?? '',
+                time: rows[0]?.querySelector('.sp-recent-time')?.textContent ?? '',
+              };
+            })()`);
+            return state.authors.length === 10 && state.authors[0] === 'Seeded Post 7' ? state : null;
+          },
+          'recent saves list shows exactly the 10 newest posts',
+          { timeout: 8000 },
+        );
+        assertEqual(
+          snapshot.authors.join(','),
+          [
+            'Seeded Post 7',
+            'Seeded Post 6',
+            'Seeded Post 5',
+            'Seeded Post 4',
+            'Seeded Post 3',
+            'Seeded Post 2',
+            'Seeded Post 1',
+            'Permalink Author',
+            'Second Author',
+            'LinkedIn',
+          ].join(','),
+          'the 10 newest posts, including older saved posts after the seeded batch, come first in order',
+        );
+        assert(!snapshot.authors.includes('Maya Chen') && !snapshot.authors.includes('Daniel Okafor'), 'older posts beyond the newest 10 are omitted');
+        assert(snapshot.excerpt.includes('Seeded recent save number 7'), 'recent row shows the post excerpt');
+        assert(snapshot.time.length > 0, 'recent row shows the relative save time');
+        assert(snapshot.thumbs.slice(0, 7).every((value) => value === 'false') && snapshot.images.slice(0, 7).every((value) => value === false), 'rows without a screenshot show the indicator placeholder, not a broken image');
+        await sidepanel.screenshot('e2e-sp-recent-cap.png');
+      });
+
+      await step('Dashboard shows a screenshot fallback and prominent original-post link when the blob or URL is missing', async () => {
+        await dashboard.bringToFront();
+        await dashboard.reload({ waitUntil: 'domcontentloaded' });
+        await dashboard.waitForSelector('.dash');
+        await dashboard.waitForFunction(() => !document.querySelector('.app-loading'), null, { timeout: 10_000 });
+        await dashboard.locator('.search-input').fill('Missing Shot Author');
+        const card = dashboard.locator('.card', { hasText: 'Missing Shot Author' });
+        await card.waitFor();
+        const missing = card.locator('.card-shot-missing');
+        await missing.waitFor();
+        assert((await missing.innerText()).includes('Screenshot unavailable'), 'card shows a screenshot fallback instead of an endless skeleton');
+        assertEqual(await card.locator('.card-shot .skeleton').count(), 0, 'card does not keep a loading skeleton for a missing blob');
+        const expectedUrl = 'https://www.linkedin.com/feed/update/urn:li:activity:9990000000000000099/';
+        const original = card.locator('.card-original');
+        assertEqual(await original.count(), 1, 'card exposes a visible Open original post button');
+        assertEqual(await original.getAttribute('href'), expectedUrl, 'card original-post link is backfilled from the post URN');
+        await card.locator('.card-open').click();
+        await dashboard.waitForSelector('.drawer');
+        await dashboard.locator('.drawer-shot-missing').waitFor();
+        assert((await dashboard.locator('.drawer-shot-missing').innerText()).includes('Screenshot unavailable'), 'drawer shows a screenshot fallback with an Add image action');
+        assertEqual(await dashboard.locator('.drawer-original').getAttribute('href'), expectedUrl, 'drawer exposes the backfilled Open original post button');
+        assertEqual(await dashboard.locator('.drawer a', { hasText: 'linkedin.com' }).getAttribute('href'), expectedUrl, 'drawer source row links to the original post');
+        await dashboard.keyboard.press('Escape');
+        await dashboard.waitForSelector('.drawer', { state: 'detached' });
+        await dashboard.locator('.search-input').fill('');
+      });
+
+      await step('Tall post capture stitches full height, hides the sticky bar, restores scroll and downscales', async () => {
         await linkedinPage.bringToFront();
-        await sidepanel.waitFor("document.body.innerText.includes('Saved to your vault.') || document.querySelectorAll('.sp-post').length === 2", 'sidepanel still alive');
+        await linkedinPage.evaluate(() => {
+          const post = document.createElement('article');
+          post.id = 'tall-post';
+          post.className = 'feed-shared-update-v2';
+          post.setAttribute('data-urn', 'urn:li:activity:7410000000000000099');
+          post.style.cssText =
+            'display:block;width:980px;height:2300px;padding:24px;box-sizing:border-box;border:1px solid #d0d0d0;' +
+            'background:linear-gradient(to bottom,#b91c1c 0,#b91c1c 300px,#ffffff 300px,#ffffff 2000px,#1d4ed8 2000px,#1d4ed8 100%);';
+          post.innerHTML = `
+            <div class="update-components-actor">
+              <a class="update-components-actor__meta" href="https://www.linkedin.com/in/tall-post-author/">
+                <span class="update-components-actor__name">Tall Post Author</span>
+                <span class="update-components-actor__description">Long-form writer</span>
+              </a>
+            </div>
+            <div data-testid="expandable-text-box" class="update-components-text">A long post whose full height must be stitched into one screenshot.</div>`;
+          document.querySelector('main')?.append(post);
+        });
+        const tall = linkedinPage.locator('#tall-post');
+        await pollUntil(
+          () => tall.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))),
+          'tall post gets an inline save button',
+        );
+        await linkedinPage.evaluate(() => {
+          window.__pvHeaderHidden = false;
+          const header = document.querySelector('header');
+          const observer = new MutationObserver(() => {
+            if (header && getComputedStyle(header).visibility === 'hidden') window.__pvHeaderHidden = true;
+          });
+          observer.observe(header, { attributes: true, attributeFilter: ['style', 'class'] });
+          window.__pvHeaderObserver = observer;
+        });
+        await tall.scrollIntoViewIfNeeded();
+        await linkedinPage.evaluate(() => window.scrollBy(0, 140));
+        const beforeScroll = await linkedinPage.evaluate(() => window.scrollY);
+        await tall.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
+        const savingText = await tall.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.textContent ?? '');
+        assertEqual(savingText, 'Saving…', 'inline button shows Saving… while the tall post is stitched');
+        await pollUntil(
+          () => tall.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Saved')),
+          'tall post save reports success',
+          { timeout: 25_000 },
+        );
+        const tallStatus = await tall.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent ?? '');
+        assert(!/Screenshot unavailable/i.test(tallStatus), `tall post save does not report a missing screenshot (${tallStatus})`);
+        const headerState = await linkedinPage.evaluate(() => {
+          window.__pvHeaderObserver?.disconnect();
+          return {
+            hiddenObserved: Boolean(window.__pvHeaderHidden),
+            visibility: getComputedStyle(document.querySelector('header')).visibility,
+          };
+        });
+        assert(headerState.hiddenObserved, 'sticky top bar was hidden during stitched capture');
+        assertEqual(headerState.visibility, 'visible', 'sticky top bar is restored after capture');
+        const afterScroll = await linkedinPage.evaluate(() => window.scrollY);
+        assert(Math.abs(afterScroll - beforeScroll) <= 2, `original scroll position restored (${beforeScroll} -> ${afterScroll})`);
+
+        const saved = await pollUntil(
+          async () => {
+            const db = await readDb(dashboard);
+            return db.items.some((item) => item.postUrn === 'urn:li:activity:7410000000000000099') ? db : null;
+          },
+          'tall post item persisted',
+          { timeout: 10_000 },
+        );
+        const tallItem = saved.items.find((item) => item.postUrn === 'urn:li:activity:7410000000000000099');
+        assertEqual(tallItem.author.name, 'Tall Post Author', 'tall post author captured');
+        assert(tallItem.hasScreenshot && tallItem.screenshot, 'tall post has a stitched screenshot');
+        assertEqual(tallItem.screenshot.width, 800, 'stitched screenshot downscaled to 800px wide');
+        const expectedHeight = Math.round((2300 * 800) / 980);
+        assert(Math.abs(tallItem.screenshot.height - expectedHeight) <= 3, `stitched screenshot covers the full post height (${tallItem.screenshot.height} vs ${expectedHeight})`);
+        assertEqual(tallItem.screenshot.mime, 'image/jpeg', 'stitched screenshot stored as JPEG');
+        assert(tallItem.screenshot.bytes > 2000 && tallItem.screenshot.bytes < 800_000, `low-quality JPEG stays compact (${tallItem.screenshot.bytes} bytes)`);
+        const colors = await dashboard.evaluate(
+          (id) =>
+            new Promise((resolve, reject) => {
+              const request = indexedDB.open('postvault', 1);
+              request.onerror = () => reject(request.error);
+              request.onsuccess = () => {
+                const db = request.result;
+                const tx = db.transaction('screenshots', 'readonly');
+                const get = tx.objectStore('screenshots').get(id);
+                tx.oncomplete = async () => {
+                  try {
+                    const blob = get.result?.blob;
+                    const bitmap = await createImageBitmap(blob);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = bitmap.width;
+                    canvas.height = bitmap.height;
+                    const context = canvas.getContext('2d');
+                    context.drawImage(bitmap, 0, 0);
+                    const read = (x, y) => {
+                      const [r, g, b] = context.getImageData(x, y, 1, 1).data;
+                      return { r, g, b };
+                    };
+                    const result = {
+                      top: read(Math.round(bitmap.width / 2), 30),
+                      bottom: read(Math.round(bitmap.width / 2), bitmap.height - 30),
+                    };
+                    bitmap.close();
+                    db.close();
+                    resolve(result);
+                  } catch (error) {
+                    reject(error);
+                  }
+                };
+                tx.onerror = () => reject(tx.error ?? new Error('IDB screenshot read failed'));
+              };
+            }),
+          tallItem.id,
+        );
+        assert(colors.top.r > colors.top.b + 40, `top of stitched image shows the post top (${JSON.stringify(colors.top)})`);
+        assert(colors.bottom.b > colors.bottom.r + 40, `bottom of stitched image shows the post bottom (${JSON.stringify(colors.bottom)})`);
+        globalThis.__tallId = tallItem.id;
+        await linkedinPage.evaluate(() => document.getElementById('tall-post')?.remove());
+      });
+
+      await step('Dark mode toggles from the sidebar and side panel, persists, syncs and loads without a flash', async () => {
+        await dashboard.bringToFront();
+        if (await dashboard.locator('.drawer').count()) {
+          await dashboard.keyboard.press('Escape');
+          await dashboard.waitForSelector('.drawer', { state: 'detached' });
+        }
+        assertEqual(await dashboard.evaluate(() => document.documentElement.dataset.theme ?? 'light'), 'light', 'dashboard defaults to light');
+        const lightBg = await dashboard.evaluate(() => getComputedStyle(document.body).backgroundColor);
+        assertEqual(
+          await dashboard.evaluate(() => document.querySelector('.sidebar-footer [data-theme-toggle]')?.getAttribute('aria-label') ?? ''),
+          'Switch to dark mode',
+          'theme icon lives in the sidebar footer and is labelled for light mode',
+        );
+        assertEqual(
+          await dashboard.evaluate(() => document.querySelectorAll('.sidebar-footer [data-theme-toggle]').length),
+          1,
+          'sidebar shows one small theme icon in its footer',
+        );
+        assertEqual(await linkedinPage.evaluate(() => document.documentElement.dataset.theme ?? ''), '', 'LinkedIn page is untouched by the theme setting');
+
+        await dashboard.locator('.sidebar-footer [data-theme-toggle]').click();
+        await pollUntil(() => dashboard.evaluate(() => document.documentElement.dataset.theme === 'dark'), 'dashboard switches to dark');
+        const darkBg = await dashboard.evaluate(() => getComputedStyle(document.body).backgroundColor);
+        assert(darkBg !== lightBg, `dashboard palette changes in dark mode (${lightBg} -> ${darkBg})`);
+        assert(await dashboard.evaluate(() => localStorage.getItem('postvault.theme') === 'dark'), 'theme mirror stored for no-flash loads');
+        assertEqual(await swCall("chrome.storage.local.get('postvault.theme').then((value) => value['postvault.theme'])"), 'dark', 'shared storage records the dark theme');
+
+        await sidepanel.waitFor("document.documentElement.dataset.theme === 'dark'", 'side panel syncs the dark theme live');
+        await sidepanel.waitFor(
+          "document.querySelector('.sp-top [data-theme-toggle]')?.getAttribute('aria-pressed') === 'true'",
+          'side panel header toggle reflects the dark state',
+        );
+        await sidepanel.waitFor(
+          "document.querySelector('.sp-top [data-theme-toggle]')?.getAttribute('aria-label') === 'Switch to light mode'",
+          'side panel toggle label offers light mode',
+        );
+        await sidepanel.screenshot('e2e-sp-dark.png');
+
+        await dashboard.reload({ waitUntil: 'domcontentloaded' });
+        const reloadedTheme = await dashboard.evaluate(() => ({
+          theme: document.documentElement.dataset.theme ?? 'light',
+          colorScheme: getComputedStyle(document.documentElement).colorScheme,
+        }));
+        assertEqual(reloadedTheme.theme, 'dark', 'dark theme is applied during initial load without a light flash');
+        assert(reloadedTheme.colorScheme === 'dark', 'dark color-scheme is set during initial load');
+        await dashboard.waitForSelector('.dash');
+        await dashboard.waitForFunction(() => !document.querySelector('.app-loading'), null, { timeout: 10_000 });
+        await dashboard.waitForSelector('.card');
+        await dashboard.screenshot({ path: path.join(SHOTS_DIR, 'e2e-dashboard-dark.png') });
+
+        await sidepanel.evaluate("document.querySelector('.sp-top [data-theme-toggle]')?.click()");
+        await sidepanel.waitFor("(document.documentElement.dataset.theme ?? 'light') === 'light'", 'side panel returns to light', 8000);
+        await pollUntil(
+          () => dashboard.evaluate(() => (document.documentElement.dataset.theme ?? 'light') === 'light'),
+          'dashboard syncs back to light live',
+        );
+        assert(await dashboard.evaluate(() => (localStorage.getItem('postvault.theme') ?? 'light') === 'light'), 'theme mirror updated to light');
+        assertEqual(await swCall("chrome.storage.local.get('postvault.theme').then((value) => value['postvault.theme'])"), 'light', 'shared storage records the light theme');
+        assertEqual(await dashboard.evaluate(() => getComputedStyle(document.body).backgroundColor), lightBg, 'dashboard returns to its light palette');
+        await sidepanel.waitFor(
+          "document.querySelector('.sp-top [data-theme-toggle]')?.getAttribute('aria-label') === 'Switch to dark mode'",
+          'side panel toggle label returns to dark-mode offer',
+        );
+      });
+
+      await step('Side panel remains connected without errors', async () => {
+        await linkedinPage.bringToFront();
+        await sidepanel.waitFor("document.body.innerText.includes('Connected to LinkedIn.')", 'sidepanel still connected');
+        const finalText = await sidepanel.text();
+        assert(!/Visible on this page|Rescan this page|Saved to your vault/i.test(finalText), 'sidepanel shows only the compact connected launcher');
         await sidepanel.screenshot('e2e-sp-final.png');
       });
 

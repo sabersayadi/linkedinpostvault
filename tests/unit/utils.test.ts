@@ -12,7 +12,10 @@ import {
   initials,
   isLinkedInUrl,
   linkedInActivityUrn,
+  linkedInPostUrlForUrn,
   nextMondayMorning,
+  resolveLinkedInRedirectUrl,
+  sourceUrlForItem,
   toDateInput,
   toDatetimeLocal,
   tomorrowMorning,
@@ -31,6 +34,15 @@ describe('linkedin url helpers', () => {
     expect(canonicalizeLinkedInUrl('https://example.com/x')).toBe('https://example.com/x');
   });
 
+  it('unwraps LinkedIn safety redirects to the final destination', () => {
+    const wrapped =
+      'https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fguides.example.org%2Fpricing%3Fref%3Dli&urlhash=abc123';
+    expect(resolveLinkedInRedirectUrl(wrapped)).toBe('https://guides.example.org/pricing?ref=li');
+    expect(canonicalizeLinkedInUrl(wrapped)).toBe('https://guides.example.org/pricing?ref=li');
+    expect(resolveLinkedInRedirectUrl('https://www.linkedin.com/safety/go/?urlhash=missing')).toBe('');
+    expect(resolveLinkedInRedirectUrl('https://docs.example.com/guide')).toBe('https://docs.example.com/guide');
+  });
+
   it('detects linkedin domains', () => {
     expect(isLinkedInUrl('https://www.linkedin.com/feed/')).toBe(true);
     expect(isLinkedInUrl('https://linkedin.com/')).toBe(true);
@@ -44,6 +56,31 @@ describe('linkedin url helpers', () => {
     expect(linkedInActivityUrn('urn:li:share:7123')).toBe('urn:li:share:7123');
     expect(linkedInActivityUrn('urn:li:fsd_profile:123')).toBeUndefined();
     expect(linkedInActivityUrn(null)).toBeUndefined();
+  });
+
+  it('derives activity urns from live /posts/ permalinks', () => {
+    expect(
+      linkedInActivityUrn('https://www.linkedin.com/posts/maya-chen_pricing-lessons-activity-7123456789012345678-AbCd/?utm_source=share'),
+    ).toBe('urn:li:activity:7123456789012345678');
+    expect(
+      linkedInActivityUrn('https://www.linkedin.com/posts/maya-chen_slug-ugcPost-7123456789012345679-xyz'),
+    ).toBe('urn:li:ugcPost:7123456789012345679');
+    expect(linkedInActivityUrn('https://www.linkedin.com/posts/maya-chen_short-activity-7123-abc')).toBeUndefined();
+    expect(linkedInActivityUrn('https://example.com/activity-7123456789012345678')).toBeUndefined();
+  });
+
+  it('builds a canonical post URL and backfills empty item URLs from the URN', () => {
+    expect(linkedInPostUrlForUrn('urn:li:activity:7123456789012345678')).toBe(
+      'https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345678/',
+    );
+    expect(linkedInPostUrlForUrn('not-a-urn')).toBe('');
+    expect(sourceUrlForItem({ url: 'https://www.linkedin.com/posts/x_activity-7123456789012345678/', postUrn: 'urn:li:activity:1' })).toBe(
+      'https://www.linkedin.com/posts/x_activity-7123456789012345678/',
+    );
+    expect(sourceUrlForItem({ url: '', postUrn: 'urn:li:activity:7123456789012345678' })).toBe(
+      'https://www.linkedin.com/feed/update/urn:li:activity:7123456789012345678/',
+    );
+    expect(sourceUrlForItem({ url: '', postUrn: undefined })).toBe('');
   });
 });
 

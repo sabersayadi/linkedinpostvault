@@ -4,7 +4,7 @@ export type ProcessingStatus = 'pending' | 'processing' | 'done' | 'error' | 'sk
 
 export type TagSource = 'hashtag' | 'topic' | 'keyword' | 'ocr' | 'ai';
 
-export type SavedCategory = 'Learning' | 'Action/Task' | 'Job Opportunity';
+export type SavedCategory = 'Learning' | 'Action/Task' | 'Job Opportunity' | 'Event';
 
 export interface CategoryOverrides {
   include: SavedCategory[];

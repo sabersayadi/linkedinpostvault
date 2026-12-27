@@ -1,10 +1,12 @@
 import { BrandMark, Icon, type IconName } from '../../ui/Icon';
+import { useTheme } from '../../ui/useTheme';
+import { themeToggleLabel } from '../../lib/theme';
 
-export type View = 'library' | 'tasks' | 'reminders' | 'tags' | 'category-learning' | 'category-action' | 'category-jobs';
+export type View = 'library' | 'tasks' | 'reminders' | 'tags' | 'category-learning' | 'category-action' | 'category-jobs' | 'category-events';
 
 interface SidebarProps {
   view: View;
-  counts: { library: number; tasks: number; reminders: number; tags: number; learning: number; action: number; jobs: number };
+  counts: { library: number; tasks: number; reminders: number; tags: number; learning: number; action: number; jobs: number; events: number };
   onNavigate: (view: View) => void;
   onOpenSettings: () => void;
   onOpenLinkedIn: () => void;
@@ -17,13 +19,16 @@ const NAV: Array<{ view: View; label: string; icon: IconName; countKey: keyof Si
   { view: 'tags', label: 'Tags', icon: 'tag', countKey: 'tags', hint: 'Topics in your vault' },
 ];
 
-const CATEGORY_NAV: Array<{ view: View; label: string; countKey: 'learning' | 'action' | 'jobs'; hint: string }> = [
+const CATEGORY_NAV: Array<{ view: View; label: string; countKey: 'learning' | 'action' | 'jobs' | 'events'; hint: string }> = [
   { view: 'category-learning', label: 'Learning', countKey: 'learning', hint: 'Posts to learn from' },
   { view: 'category-action', label: 'Action/Task', countKey: 'action', hint: 'Posts with suggested actions' },
   { view: 'category-jobs', label: 'Job Opportunity', countKey: 'jobs', hint: 'Hiring and job posts' },
+  { view: 'category-events', label: 'Event', countKey: 'events', hint: 'Events, webinars and meetups' },
 ];
 
 export function Sidebar({ view, counts, onNavigate, onOpenSettings, onOpenLinkedIn }: SidebarProps) {
+  const { theme, toggleTheme } = useTheme();
+  const toggleLabel = themeToggleLabel(theme);
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
@@ -91,11 +96,24 @@ export function Sidebar({ view, counts, onNavigate, onOpenSettings, onOpenLinked
         </button>
       </div>
 
-      <button type="button" className="sidebar-settings" onClick={onOpenSettings}>
-        <Icon name="settings" size={17} />
-        <span>Settings</span>
-        <Icon name="chevronRight" size={14} className="sidebar-settings-chev" />
-      </button>
+      <div className="sidebar-footer">
+        <button type="button" className="sidebar-settings" onClick={onOpenSettings}>
+          <Icon name="settings" size={17} />
+          <span>Settings</span>
+          <Icon name="chevronRight" size={14} className="sidebar-settings-chev" />
+        </button>
+        <button
+          type="button"
+          className="sidebar-theme-toggle"
+          onClick={toggleTheme}
+          aria-label={toggleLabel}
+          aria-pressed={theme === 'dark'}
+          title={toggleLabel}
+          data-theme-toggle="true"
+        >
+          <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
+        </button>
+      </div>
     </aside>
   );
 }

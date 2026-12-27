@@ -12,12 +12,25 @@ integration_branch: feat/postvault-inline-capture
 
 | Story | Status | Result |
 | --- | --- | --- |
-| Save a LinkedIn post from its on-post action | built; live walkthrough pending | story-save-linkedin-post-result.md |
+| Save a LinkedIn post from its on-post action | built; owner reported live inline capture fixed | story-save-linkedin-post-result.md |
 | Categorize and find saved posts | built; live walkthrough pending | story-categorize-saved-posts-result.md |
+| Capture a screenshot of the selected LinkedIn post | built; verified by unit/E2E and owner-reported live fix | story-capture-selected-post-screenshot-result.md |
+| See recent saves and capture confirmation | built in `0.1.2`; verified by unit/E2E | story-show-recent-saves-and-confirmation-result.md |
+| Complete post screenshots, notice timing, and dark mode | built in `0.1.3`; verified by unit/E2E | story-complete-screenshots-notice-timing-dark-mode-result.md |
 
 ## Progress
 
-- 100% — Both stories, the review fix, fresh integration checks, independent medium review, and result closeout are complete. Authenticated live LinkedIn validation remains NOT VERIFIED.
+- Stories 1–3 and Story 5 are built. Story 5 adds the compact side-panel Recent saves list (max 10, newest-first, low-res screenshot thumbnails, click-through to the dashboard drawer) and the transient top-right author-named capture confirmation notice. Story 6 extends screenshots to full stitched tall posts capped at four viewport heights, shortens notice timing to 2s visible + 0.25s fade, and adds shared persisted dark mode for the dashboard and side panel.
+- Version `0.1.1` added screenshot capture, live extraction fixes, resolved redirect links, scanner removal, and visible version/changelog tracking.
+- Version `0.1.2` moves the `[Unreleased]` Recent saves list and capture notice features into a verified release.
+- Version `0.1.3` adds complete stitched screenshots with sticky-bar hiding and scroll restoration, 2s + 0.25s notice timing, and the shared persisted light/dark theme toggle (sidebar footer and side-panel header icons) with no-flash init and live sync.
+
+## Later changes (2026-12-25)
+
+- Removed the side-panel "Visible on this page" scanner, quick editor, rescan control, and page-link save fallback; the side panel is now a minimal connection/status launcher.
+- Added Story 3 screenshot capture from the same inline button, `/safety/go/` redirect resolution, live LinkedIn selector/author extraction with comment exclusion, dedupe, OCR queueing, and full post-text display in the drawer.
+- Added Story 5 Recent saves list with low-res screenshot thumbnails in the side panel and the top-right capture confirmation notice naming the author (with neutral, duplicate, and error variants, auto-dismissing after about 3s).
+- Verification now includes 117 unit tests and 26 E2E steps. Versioning convention and `CHANGELOG.md`; package/build/manifest/UI version synced at `0.1.3`.
 
 ## Rulings
 
@@ -26,6 +39,7 @@ integration_branch: feat/postvault-inline-capture
 - Action/Task is a category label only; assigning it does not create an app task or reminder.
 - Capture direct HTTP(S) links in the post container, exclude the post's own permalink, and do not crawl destinations.
 - Partial captures retain available values and report missing fields beside the post action; zero-data captures do not create an empty record.
+- Recent-save row click opens the dashboard drawer; duplicate saves show `Post by "<author>" was already saved`; the list shows on every side-panel tab when saves exist; the capture notice stays visible for 2 seconds and fades over 0.25 seconds (shortened in 0.1.3 from ~3s).
 
 ## Verification & AC Proof
 
@@ -33,20 +47,23 @@ integration_branch: feat/postvault-inline-capture
 | --- | --- | --- |
 | REQ-01–REQ-08 — Per-post action, complete available capture, local persistence, partial/empty feedback | [Story 1 result](tickets/story-save-linkedin-post-result.md), REQ rows | Automated E2E and unit checks pass against the mock LinkedIn feed; authenticated live LinkedIn behavior is NOT VERIFIED. |
 | REQ-09–REQ-12 — Local automatic categories, manual multi-assignment, persistence, dashboard views | [Story 2 result](tickets/story-categorize-saved-posts-result.md), REQ rows | Unit and E2E checks pass. |
-| REQ-13 / OKR-1 — End-to-end save-to-category-and-find on a real post | Both story results | NOT VERIFIED on an authenticated current LinkedIn session. |
-| INV-01 — Local-first storage | Both story results | Pass; saved records/categories use IndexedDB and mock E2E observed no unexpected requests. |
+| REQ-13 / OKR-1 — End-to-end save-to-category-and-find on a real post | Story results | Automated fixture passes; owner reported inline capture fixed in authenticated Chrome; full OKR walkthrough record still pending. |
+| REQ-14–REQ-16 — Post-scoped screenshot, local association, graceful fallback | [Story 3 result](tickets/story-capture-selected-post-screenshot-result.md), REQ rows | PASS — unit/E2E checks and owner-reported inline fix; crop geometry/failure covered. |
+| REQ-17–REQ-18 — Recent saves list and capture confirmation notice | [Story 5 result](tickets/story-show-recent-saves-and-confirmation-result.md), REQ rows | PASS — E2E checks live refresh, low-res thumbnail, drawer click-through, cap/order, author notice, duplicate wording, neutral fallback, failure notice and auto-dismiss; 0.1.3 adds timed 2s + 0.25s notice checks. |
+| REQ-19–REQ-21 — Complete stitched screenshots, notice timing, shared dark mode | [Story 6 result](tickets/story-complete-screenshots-notice-timing-dark-mode-result.md), REQ rows | PASS — E2E tall-post 980×2300 capture produced an 800px-wide JPEG at full height with top/bottom pixels verified, sticky bar observed hidden then restored, scroll restored, button showed `Saving…`; notice timing measured in the 2s + 0.25s window; theme toggled from dashboard and side panel, persisted, synced live, and applied before DOMContentLoaded with no flash. |
+| INV-01 — Local-first storage | Story 1–3, 5 results | Pass; saved records, screenshots, thumbnails, and categories use IndexedDB and mock E2E observed no unexpected requests. |
 | INV-02 — Explicit AI use | Story 2 result | Pass; categories are deterministic local rules and AI remains idle. |
-| INV-03 — LinkedIn boundaries | Story 1 result | Pass in the mock feed; live-session boundary is NOT VERIFIED. |
-| Done when — Existing checks and save-to-dashboard flow | Fresh integration checks below | Pass; live LinkedIn portion remains NOT VERIFIED. |
+| INV-03 — LinkedIn boundaries | Story 1–3 results | Pass in the mock feed; owner reported live inline capture working. |
+| Done when — Existing checks and save-to-dashboard flow | Fresh integration checks below | Pass; full live LinkedIn walkthrough remains pending. |
 
 ## Integration Verification
 
-- `npm test` — 6 files, 100 tests passed.
+- `npm test -- --run` — 10 files, 117 tests passed (including version/manifest sync checks, recent-save helpers, stitched-screenshot planning, and theme state tests).
 - `npm run typecheck` — passed.
-- `npm run build` — passed.
+- `npm run build` — passed; `dist/manifest.json` version `0.1.3`.
 - `node --check tests/e2e.mjs` — passed.
-- `npm run test:e2e` — all 20 steps passed.
-- `tickets.py trace` — clean; no uncovered requirements, unmapped OKRs, missing context, or drift.
+- `npm run test:e2e` — all 26 steps passed (including tall-post stitch and dark-mode steps).
+- `tickets.py trace` — clean after Story 5/REQ-17–REQ-18 updates.
 
 ## Review
 
@@ -56,5 +73,5 @@ integration_branch: feat/postvault-inline-capture
 
 ## NOT VERIFIED
 
-- Authenticated live LinkedIn behavior and the owner-run Chrome walkthrough.
+- Authenticated live LinkedIn behavior and the owner-run Chrome walkthrough for the 0.1.2 Recent saves list/confirmation notice and the 0.1.3 stitched tall-post screenshots, notice timing, and dark mode toggle.
 - Category-rule precision across a broad set of real posts; tests cover representative fixtures.

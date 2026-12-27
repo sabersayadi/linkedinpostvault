@@ -63,3 +63,37 @@ risk = "medium"
 refine = true
 references = ["product — PROJECT_AIM_AND_ARCHITECTURE.md, sections 2, 3, 5, and 7", "architecture — src/content.ts", "architecture — src/lib/capture.ts", "architecture — src/lib/db.ts", "architecture — src/dashboard/components/DetailDrawer.tsx"]
 notes = ["The owner performs the real-LinkedIn screenshot walkthrough with their own Chrome session; screenshot failure must not block saving post data."]
+
+[[entry]]
+id = 5
+type = "story"
+title = "See recent saves and capture confirmation"
+description = "The owner sees a compact list of up to 10 recently saved posts in the side panel, each row with a low-res post screenshot thumbnail when available, that opens a post in the dashboard drawer, and gets a transient top-right confirmation notice naming the author after a successful inline save."
+verify = "In Chrome on LinkedIn, save a post from the inline button and confirm the top-right notice names its author; open the side panel, confirm the saved post appears among the latest 10, and click it to open the dashboard drawer."
+covers = ["REQ-17", "REQ-18"]
+okrs = []
+invariants = ["INV-01"]
+context = ["src/sidepanel/App.tsx", "src/sidepanel/sidepanel.css", "src/lib/db.ts", "src/content.ts", "src/background.ts", "tests/e2e.mjs"]
+after = [3]
+hitl = true
+risk = "low"
+refine = true
+references = ["product — PROJECT_AIM_AND_ARCHITECTURE.md, sections 2, 5, 7, and 9", "change tracking — CHANGELOG.md, 0.1.2", "architecture — src/sidepanel/App.tsx", "architecture — src/content.ts", "test — tests/e2e.mjs"]
+notes = ["The owner performs the real-LinkedIn walkthrough with their own Chrome session.", "Decision: row click opens the saved post in the dashboard drawer; duplicate saves say 'Post by \"<author>\" was already saved'; the list shows on every side-panel tab once saves exist; the notice auto-dismisses after about 3 seconds.", "Built in 0.1.2; verified by typecheck, 109 unit tests, build, and 24 E2E steps."]
+
+[[entry]]
+id = 6
+type = "story"
+title = "Complete post screenshots, notice timing, and dark mode"
+description = "A post taller than the viewport saves as one complete low-resolution stitched screenshot (capped at four viewport heights, sticky bar hidden, scroll restored, graceful partial fallback); the top-right capture notice stays visible for 2 seconds and fades over 0.25 seconds; and the dashboard and side panel share a persisted light/dark theme toggled by small sun/moon icons in the sidebar footer and side-panel header, synced live and applied before first paint without a flash."
+verify = "In Chrome, save a tall LinkedIn post and confirm the saved screenshot shows the whole post (capped at four screens) with scroll restored and the sticky bar restored; confirm the capture notice clears after about 2.25s; toggle the theme from the dashboard sidebar footer and side-panel header and confirm both palettes switch, persist across reload, sync between open pages, and leave LinkedIn untouched."
+covers = ["REQ-19", "REQ-20", "REQ-21"]
+okrs = []
+invariants = ["INV-01"]
+context = ["src/content.ts", "src/background.ts", "src/lib/screenshot.ts", "src/lib/theme.ts", "src/ui/useTheme.ts", "src/ui/Icon.tsx", "src/styles/shared.css", "src/dashboard/dashboard.css", "src/sidepanel/sidepanel.css", "src/dashboard/components/Sidebar.tsx", "src/sidepanel/App.tsx", "src/static/dashboard.html", "src/static/sidepanel.html", "src/static/theme-init.js", "tests/e2e.mjs"]
+after = [3, 5]
+hitl = true
+risk = "medium"
+refine = true
+references = ["product — PROJECT_AIM_AND_ARCHITECTURE.md, sections 2, 5, 7, and 9", "change tracking — CHANGELOG.md, 0.1.3", "architecture — src/content.ts", "architecture — src/lib/screenshot.ts", "architecture — src/lib/theme.ts", "test — tests/e2e.mjs"]
+notes = ["The owner performs the real-LinkedIn walkthrough with their own Chrome session.", "Decision: owner confirmed notice timing of 2 seconds visible + 0.25s fade; dark mode defaults to light with a small sun/moon icon in the dashboard sidebar footer and matching side-panel header icon; shared theme persists in chrome.storage.local with a synchronous localStorage mirror for no-flash loads.", "Built in 0.1.3; verified by typecheck, 117 unit tests, build, and 26 E2E steps."]

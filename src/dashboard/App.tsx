@@ -218,6 +218,7 @@ export default function App() {
       learning: allItems.filter((item) => assignedCategories(item).includes('Learning')).length,
       action: allItems.filter((item) => assignedCategories(item).includes('Action/Task')).length,
       jobs: allItems.filter((item) => assignedCategories(item).includes('Job Opportunity')).length,
+      events: allItems.filter((item) => assignedCategories(item).includes('Event')).length,
     }),
     [allItems],
   );
@@ -226,7 +227,15 @@ export default function App() {
     [allItems, selectedId],
   );
   const activeCategory: SavedCategory | null =
-    view === 'category-learning' ? 'Learning' : view === 'category-action' ? 'Action/Task' : view === 'category-jobs' ? 'Job Opportunity' : null;
+    view === 'category-learning'
+      ? 'Learning'
+      : view === 'category-action'
+        ? 'Action/Task'
+        : view === 'category-jobs'
+          ? 'Job Opportunity'
+          : view === 'category-events'
+            ? 'Event'
+            : null;
   const categoryItems = activeCategory ? allItems.filter((item) => assignedCategories(item).includes(activeCategory)) : allItems;
   const categoryHits = activeCategory ? hits.filter((hit) => assignedCategories(hit.item).includes(activeCategory)) : hits;
 

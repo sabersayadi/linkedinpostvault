@@ -1,5 +1,5 @@
 ---
-tracker_id: ""
+tracker_id: "9H0dMNvt"
 id: 3
 type: story
 title: "Capture a screenshot of the selected LinkedIn post"
@@ -7,12 +7,14 @@ parent: "epic-personal-linkedin-library"
 covers: ["REQ-14", "REQ-15", "REQ-16"]
 okrs: []
 invariants: ["INV-01", "INV-03"]
-context: ["src/content.ts", "src/background.ts", "src/lib/capture.ts", "src/lib/db.ts", "src/lib/types.ts", "src/dashboard/useScreenshot.ts", "src/dashboard/components/DetailDrawer.tsx"]
-after: [1]
-assignee: ""
+status: built
+context: ["src/content.ts", "src/background.ts", "src/lib/utils.ts", "src/lib/db.ts", "src/lib/types.ts", "src/dashboard/useScreenshot.ts", "src/dashboard/components/DetailDrawer.tsx", "tests/e2e.mjs"]
+after: ["beKCnFC6"]
 refined: true
 hitl: true
 risk: medium
+remote: "https://trello.com/c/9H0dMNvt/5-capture-a-screenshot-of-the-selected-linkedin-post"
+tracker_status: review
 ---
 
 # Capture a screenshot of the selected LinkedIn post
@@ -47,10 +49,13 @@ Verify: In Chrome on a current LinkedIn feed, click the inline per-post save but
 
 - parent — _bmad-output/epic-personal-linkedin-library/epic-personal-linkedin-library.md, Requirements
 - product — PROJECT_AIM_AND_ARCHITECTURE.md, sections 2, 3, 5, and 7
-- architecture — src/content.ts
-- architecture — src/lib/capture.ts
+- architecture — src/content.ts (post bounds, link resolution, and capture-safe inline action)
+- architecture — src/background.ts (captureVisibleTab crop via createImageBitmap/OffscreenCanvas and atomic save)
+- architecture — src/lib/utils.ts (LinkedIn safety redirect resolution and canonical URLs)
 - architecture — src/lib/db.ts
 - architecture — src/dashboard/components/DetailDrawer.tsx
+- test — tests/e2e.mjs
+- result — story-capture-selected-post-screenshot-result.md
 
 ## Notes
 
@@ -58,3 +63,5 @@ Verify: In Chrome on a current LinkedIn feed, click the inline per-post save but
 - Decision: 2026-12-24 — Capture only the selected post's visible viewport bounds, not the full page or off-screen feed content.
 - The owner performs the real-LinkedIn screenshot walkthrough with their own Chrome session.
 - Decision: 2026-12-24 — This story waits for Story 1 so the screenshot is attached from the same inline save action.
+- Built: 2026-12-25 — Inline capture hides the PostVault control, asks the background worker to crop the active tab to the post bounds, saves item + screenshot atomically, queues local OCR, and reports missing screenshots without losing structured data.
+- Verification: 2026-12-25 — Typecheck, build, 105 unit tests, and all 21 E2E steps pass; E2E asserts two distinct post crops (for example 620x458 and 620x181) plus graceful failure. The owner reported the inline-save fix worked in authenticated Chrome after reloading the extension.

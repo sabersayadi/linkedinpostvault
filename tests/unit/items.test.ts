@@ -51,11 +51,21 @@ describe('createItem', () => {
         '/relative/path',
         'https://www.linkedin.com/feed/update/urn:li:activity:123',
         'https://www.linkedin.com/in/author/',
+        'https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fdocs.example.com%2Fguide&urlhash=x',
+        'https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fnews.example.org%2Fstory%3Fid%3D7',
       ],
       source,
     );
-    expect(links).toEqual(['https://docs.example.com/guide', 'https://www.linkedin.com/in/author/']);
-    expect(createItem({ url: source, links }).links).toEqual(['https://docs.example.com/guide', 'https://www.linkedin.com/in/author/']);
+    expect(links).toEqual([
+      'https://docs.example.com/guide',
+      'https://www.linkedin.com/in/author/',
+      'https://news.example.org/story?id=7',
+    ]);
+    expect(createItem({ url: source, links }).links).toEqual([
+      'https://docs.example.com/guide',
+      'https://www.linkedin.com/in/author/',
+      'https://news.example.org/story?id=7',
+    ]);
   });
 
   it('reports each unavailable post field and allows partial captures', () => {
@@ -87,11 +97,26 @@ describe('createItem', () => {
 });
 
 describe('local category assignment', () => {
-  it('classifies representative Learning, Action/Task, and Job Opportunity posts from local text and links', () => {
+  it('classifies representative Learning, Action/Task, Job Opportunity and Event posts from local text and links', () => {
     expect(classifyCategories({ text: 'A practical guide with lessons learned from user research.', links: [] })).toEqual(['Learning']);
     expect(classifyCategories({ text: 'Next steps: implement the checklist and follow up.', links: [] })).toEqual(['Action/Task']);
     expect(classifyCategories({ text: 'We are hiring for an open role.', links: [] })).toEqual(['Job Opportunity']);
     expect(classifyCategories({ text: 'An update for the team.', links: ['https://example.com/careers/senior-engineer'] })).toEqual(['Job Opportunity']);
+    expect(classifyCategories({ text: 'Join our live webinar on pricing with guest speakers. RSVP now.', links: [] })).toEqual(['Event']);
+    expect(classifyCategories({ text: 'Save the date for our community meetup next month.', links: [] })).toEqual(['Event']);
+    expect(classifyCategories({ text: 'A quick update for the team.', links: ['https://example.com/events/pricing-summit'] })).toEqual(['Event']);
+  });
+
+  it('supports manually assigning the Event category', () => {
+    const item = createItem({
+      url: 'https://www.linkedin.com/feed/update/urn:li:activity:123/',
+      text: 'A quick update for the team.',
+      links: [],
+    });
+    expect(assignedCategories(item)).toEqual([]);
+    const withEvent = setCategoryAssignment(item, 'Event', true);
+    expect(assignedCategories(withEvent)).toEqual(['Event']);
+    expect(withEvent.categoryOverrides).toEqual({ include: ['Event'], exclude: [] });
   });
 
   it('stores automatic matches and preserves manual adds/removals across reclassification', () => {

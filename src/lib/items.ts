@@ -1,7 +1,7 @@
 import { withCategoryAssignments } from './categories';
 import { autoTagsForItem, normalizeTag } from './tags';
 import type { Author, ItemKind, SavedItem, ScreenshotInfo, Task } from './types';
-import { uid } from './utils';
+import { resolveLinkedInRedirectUrl, uid } from './utils';
 
 export interface NewItemInput {
   kind?: ItemKind;
@@ -47,7 +47,7 @@ export function cleanOutboundLinks(links: string[] | undefined, sourceUrl: strin
     if (typeof raw !== 'string') continue;
     let url: URL;
     try {
-      url = new URL(raw.trim());
+      url = new URL(resolveLinkedInRedirectUrl(raw));
     } catch {
       continue;
     }

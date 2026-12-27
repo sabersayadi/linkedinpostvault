@@ -1,6 +1,7 @@
 import { assignedCategories, categoryOverridesFor } from './categories';
 import { effectiveTags } from './tags';
 import type { SavedItem, ScreenshotInfo, ScreenshotRecord } from './types';
+import { linkedInPostUrlForUrn } from './utils';
 
 export const DB_NAME = 'postvault';
 export const DB_VERSION = 1;
@@ -91,10 +92,24 @@ export async function getAllItems(): Promise<SavedItem[]> {
   const db = await openDb();
   const tx = db.transaction(ITEMS, 'readonly');
   const result = await requestToPromise(tx.objectStore(ITEMS).getAll() as IDBRequest<SavedItem[]>);
-  const normalized = result.map((item) => withTagLabels(item));
+  const normalized = result.map((item) => {
+    const next = withTagLabels(item);
+    // Backfill the source URL for older entries that only stored the activity URN.
+    if (!(next.url ?? '').trim()) {
+      const derived = linkedInPostUrlForUrn(next.postUrn);
+      if (derived) return { ...next, url: derived };
+    }
+    return next;
+  });
   const legacy = normalized.filter((item, index) => {
     const original = result[index];
-    return !original.categories || !original.categoryOverrides || JSON.stringify(original.categories) !== JSON.stringify(item.categories);
+    return (
+      !original.categories ||
+      !original.categoryOverrides ||
+      JSON.stringify(original.categories) !== JSON.stringify(item.categories) ||
+      JSON.stringify(original.categoryOverrides) !== JSON.stringify(item.categoryOverrides) ||
+      original.url !== item.url
+    );
   });
   if (legacy.length > 0) {
     const write = db.transaction(ITEMS, 'readwrite');

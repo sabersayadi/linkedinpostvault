@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { cp, mkdir, rm, copyFile, stat } from 'node:fs/promises';
+import { cp, mkdir, rm, readFile, writeFile, copyFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -88,9 +88,17 @@ async function main() {
     format: 'iife',
   });
 
-  // Static HTML, icons and manifest.
+  // Static HTML and icons; the manifest version always follows package.json.
   await cp(path.join(root, 'src/static'), dist, { recursive: true });
-  await copyFile(path.join(root, 'src/manifest.json'), path.join(dist, 'manifest.json'));
+  const packageJson = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+  const manifest = JSON.parse(await readFile(path.join(root, 'src/manifest.json'), 'utf8'));
+  if (manifest.version !== packageJson.version) {
+    console.warn(
+      `[PostVault] src/manifest.json version ${manifest.version} differs from package.json ${packageJson.version}; building with ${packageJson.version}.`,
+    );
+  }
+  manifest.version = packageJson.version;
+  await writeFile(path.join(dist, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   await copyVendor();
 
   const files = ['background.js', 'content.js', 'offscreen.js', 'assets/dashboard.js', 'assets/dashboard.css', 'assets/sidepanel.js', 'assets/sidepanel.css'];

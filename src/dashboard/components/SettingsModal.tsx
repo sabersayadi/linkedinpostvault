@@ -7,6 +7,7 @@ import { sendMessage } from '../../lib/messages';
 import { getSettings, originPatternForUrl, saveSettings } from '../../lib/settings';
 import { DEFAULT_SETTINGS, type SavedItem, type Settings } from '../../lib/types';
 import { formatBytes } from '../../lib/utils';
+import { getAppVersion } from '../../lib/version';
 import type { ConfirmRequest, Toast } from './Overlays';
 
 interface SettingsModalProps {
@@ -458,7 +459,7 @@ export function SettingsModal({ items, onClose, onDataChanged, onToast, onConfir
             <div className="settings-about-brand">
               <img src="icons/icon48.png" width={34} height={34} alt="" />
               <div>
-                <strong>PostVault 0.1.0</strong>
+                <strong>PostVault {getAppVersion()}</strong>
                 <span>A local-first memory for LinkedIn.</span>
               </div>
             </div>

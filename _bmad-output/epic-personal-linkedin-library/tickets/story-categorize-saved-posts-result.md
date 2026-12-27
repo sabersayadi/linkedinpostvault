@@ -9,6 +9,8 @@ baseline_revision: "NO_VCS"
 
 # Build result — Categorize and find saved posts
 
+> **Later note (2026-12-25):** This file records the earlier Story 2 snapshot. Current test counts are 105 unit tests and 21 E2E steps, and the side-panel scanner/save flow was removed. Line references and test counts below are historical.
+
 Implemented Story 2 using the Story 1 `SavedItem` text, URL, and outbound-link fields. New items receive deterministic local categories. Stored include/exclude overrides preserve owner choices when the category rules run again. The dashboard exposes the three v1 category views and the detail drawer lets the owner edit assignments. Existing ticket and epic files remain unchanged; ticket status was not updated.
 
 ## Verification & AC Proof

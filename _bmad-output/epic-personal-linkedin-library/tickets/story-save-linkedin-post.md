@@ -1,5 +1,5 @@
 ---
-tracker_id: ""
+tracker_id: "beKCnFC6"
 id: 1
 type: story
 title: "Save a LinkedIn post from its on-post action"
@@ -9,10 +9,11 @@ okrs: ["OKR-1"]
 invariants: ["INV-01", "INV-03"]
 context: ["src/content.ts", "src/manifest.json", "src/lib/types.ts", "src/lib/items.ts", "src/lib/db.ts", "src/background.ts", "src/dashboard/App.tsx"]
 after: []
-assignee: ""
 refined: true
 hitl: true
 risk: medium
+remote: "https://trello.com/c/beKCnFC6/3-save-a-linkedin-post-from-its-on-post-action"
+tracker_status: review
 ---
 
 # Save a LinkedIn post from its on-post action

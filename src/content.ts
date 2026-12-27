@@ -10,11 +10,23 @@
  * It does not perform LinkedIn social actions or send post data to external services.
  */
 
-import type { Author, CapturedPostRect, DetectedPost, ExtractedPage, ScanResult } from './lib/types';
-import { canonicalizeLinkedInUrl, linkedInActivityUrn, truncate } from './lib/utils';
+import type { Author, DetectedPost } from './lib/types';
+import {
+  canonicalizeLinkedInUrl,
+  linkedInActivityUrn,
+  linkedInPostUrlForUrn,
+  resolveLinkedInRedirectUrl,
+  truncate,
+} from './lib/utils';
+import {
+  SCREENSHOT_JPEG_QUALITY,
+  STITCH_OVERLAP,
+  STITCH_TOP_GAP,
+  fitStitchDimensions,
+  stitchHeightCap,
+} from './lib/screenshot';
 
 const GLOBAL_FLAG = '__postvaultContentLoaded__';
-const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navigation.
 
 (() => {
   const w = window as unknown as Record<string, unknown>;
@@ -30,8 +42,19 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
 
   const POST_TEXT_SELECTOR = '[data-testid="expandable-text-box"]';
 
-  const CALLBACK_EXCLUSION_SELECTOR =
-    '.comments-comment-item, .comments-comment-box, [class*="comments-comment"], [data-postvault-ui]';
+  // Skip comments, our own UI, and nested interactive controls when reading a post.
+  // Do not exclude [data-component-type="LazyColumn"]: LinkedIn uses it for the
+  // main feed column itself, so doing so hides every post.
+  const COMMENT_EXCLUSION_SELECTOR = [
+    '.comments-comment-item',
+    '.comments-comment-box',
+    '[class*="comments-comment"]',
+    '[id^="replaceableComment_"]',
+    '[id*="urn:li:comment:"]',
+    '[data-testid*="commentList"]',
+    '[data-testid*="comment-list"]',
+    '[data-postvault-ui]',
+  ].join(',');
 
   const POST_SELECTOR = [
     FEED_HEADER_SELECTOR,
@@ -53,14 +76,14 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     '[data-view-name="feed-full-update"]',
     '[data-view-name="feed-update"]',
     '[data-view-name*="feed-full-update"]',
+    // Current LinkedIn feed cards are semantic list items inside the main feed.
+    '[data-testid="mainFeed"] [role="listitem"]',
+    '[role="feed"] > [role="listitem"]',
+    '[role="listitem"]',
   ].join(',');
 
   const NON_URN_KEYS = new WeakMap<Element, string>();
   let keyCounter = 0;
-
-  function wait(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
 
   function rawText(el: Element | null | undefined): string {
     if (!el) return '';
@@ -124,6 +147,9 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     '[data-testid="main-feed-activity-card"]',
     '[data-view-name="feed-full-update"]',
     '[data-view-name="feed-update"]',
+    '[data-testid="mainFeed"] [role="listitem"]',
+    '[role="feed"] > [role="listitem"]',
+    '[role="listitem"]',
     'article[data-urn*="urn:li:"]',
     'article[data-id*="urn:li:"]',
     '[role="article"][data-urn*="urn:li:"]',
@@ -135,6 +161,9 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     '[id*="urn:li:"]',
     '[data-sdui-anchor-id*="urn:li:"]',
     'a[href*="/feed/update/urn:li:"]',
+    'a[href*="-activity-"]',
+    'a[href*="/posts/"]',
+    '[data-clipboard-text*="-activity-"]',
   ].join(',');
 
   /** Collect distinct activity URNs owned by a subtree (used to avoid crossing into another post). */
@@ -153,6 +182,8 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
    * first ancestor that contains the text box, without crossing into another post.
    */
   function promoteFeedHeader(header: Element): Element {
+    const semantic = header.closest(POST_CONTAINER_SELECTOR);
+    if (semantic && !semantic.closest(COMMENT_EXCLUSION_SELECTOR)) return semantic;
     const urn = urnFromAttributes(header) ?? getUrn(header);
     let current = header;
     for (let depth = 0; depth < 14; depth += 1) {
@@ -165,7 +196,7 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       }
       current = parent;
       const textBox = current.querySelector(POST_TEXT_SELECTOR);
-      if (textBox && !textBox.closest(CALLBACK_EXCLUSION_SELECTOR)) {
+      if (textBox && !textBox.closest(COMMENT_EXCLUSION_SELECTOR)) {
         // If the first text box belongs to a comment, keep climbing to the post's own text box.
         return current;
       }
@@ -194,24 +225,43 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     return current;
   }
 
+  const POST_MENU_LABEL_SELECTOR = [
+    '[aria-label^="Open control menu for post by "]',
+    '[aria-label^="Hide post by "]',
+    '[aria-label^="Save post by "]',
+    '[aria-label^="Unsave post by "]',
+    '[aria-label^="Stop seeing post by "]',
+    '[aria-label^="Report post by "]',
+  ].join(',');
+
+  function looksLikePostCandidate(el: Element): boolean {
+    if (el.closest(COMMENT_EXCLUSION_SELECTOR)) return false;
+    if (el.matches(FEED_HEADER_SELECTOR)) return true;
+    if (!el.matches('[role="listitem"]')) return true;
+    // Generic list items are only feed posts when they carry a post signal.
+    if (el.querySelector(POST_MENU_LABEL_SELECTOR)) return true;
+    const headings = Array.from(el.querySelectorAll('h1, h2, h3'));
+    if (headings.some((heading) => /^Feed post$/i.test(cleanInline(rawText(heading))))) return true;
+    const textBox = el.querySelector(POST_TEXT_SELECTOR);
+    if (textBox && !textBox.closest(COMMENT_EXCLUSION_SELECTOR)) return true;
+    if (urnsIn(el).size > 0) return true;
+    return false;
+  }
+
   function findPostCandidates(): Element[] {
     return Array.from(document.querySelectorAll(POST_SELECTOR)).filter((el) => {
       // Skip elements in our own UI (defensive; there is none) and tiny hidden nodes.
       if (el.closest('[data-postvault-ui]')) return false;
       // Nested hits inside a feed header are resolved by promoting that header.
       if (!el.matches(FEED_HEADER_SELECTOR) && el.closest(FEED_HEADER_SELECTOR)) return false;
+      if (!looksLikePostCandidate(el)) return false;
       return true;
     }).map(promotePostRoot);
   }
 
   function urnFromAttributes(el: Element): string | undefined {
-    for (const name of ['data-urn', 'data-id', 'data-sdui-anchor-id', 'id', 'data-testid']) {
+    for (const name of ['data-urn', 'data-id', 'data-sdui-anchor-id', 'id', 'data-testid', 'data-clipboard-text', 'href']) {
       const urn = linkedInActivityUrn(el.getAttribute(name));
-      if (urn) return urn;
-    }
-    const href = el.getAttribute('href');
-    if (href && /\/feed\/update\//i.test(href)) {
-      const urn = linkedInActivityUrn(href);
       if (urn) return urn;
     }
     return undefined;
@@ -230,10 +280,18 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       const urn = urnFromAttributes(header) ?? linkedInActivityUrn(rawText(header));
       if (urn) return urn;
     }
-    // Some LinkedIn variants expose the activity only through a permalink anchor.
-    const link = el.querySelector('a[href*="/feed/update/urn:li:"]');
-    if (link) {
-      const urn = linkedInActivityUrn(link.getAttribute('href'));
+    // A list-item card may own the URN on a descendant other than the header anchor.
+    for (const node of Array.from(el.querySelectorAll('[data-urn], [data-id], [id], [data-sdui-anchor-id]'))) {
+      if (node.closest(COMMENT_EXCLUSION_SELECTOR)) continue;
+      const urn = urnFromAttributes(node);
+      if (urn) return urn;
+    }
+    // Live LinkedIn exposes the activity through /posts/<slug>-activity-<digits>
+    // permalinks, post-action links, data attributes, or clipboard payloads anywhere
+    // in the card — not only on the feed header.
+    for (const node of Array.from(el.querySelectorAll('a[href], [data-urn], [data-id], [id], [data-testid], [data-clipboard-text]'))) {
+      if (node.closest(COMMENT_EXCLUSION_SELECTOR)) continue;
+      const urn = urnFromAttributes(node);
       if (urn) return urn;
     }
     return undefined;
@@ -272,6 +330,54 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     return cleanInline(name).slice(0, 120);
   }
 
+  const AUTHOR_ARIA_PATTERNS = [
+    /^Open control menu for post by\s+(.+)$/i,
+    /^Hide post by\s+(.+)$/i,
+    /^(?:Save|Unsave) post by\s+(.+)$/i,
+    /^Stop seeing post by\s+(.+)$/i,
+    /^Report post by\s+(.+)$/i,
+  ];
+
+  function authorNameFromAriaLabels(root: Element): string {
+    for (const node of Array.from(root.querySelectorAll('[aria-label]'))) {
+      if (node.closest(COMMENT_EXCLUSION_SELECTOR)) continue;
+      const label = cleanInline(node.getAttribute('aria-label') ?? '');
+      if (!label) continue;
+      for (const pattern of AUTHOR_ARIA_PATTERNS) {
+        const match = label.match(pattern);
+        if (!match) continue;
+        const name = cleanActorName(match[1]);
+        if (name && !/^(?:linkedin|linkedin member)$/i.test(name)) return name;
+      }
+    }
+    return '';
+  }
+
+  function findProfileUrl(root: Element, name: string): string | undefined {
+    const anchors = Array.from(root.querySelectorAll('a[href]')).filter((anchor) => {
+      if (anchor.closest(COMMENT_EXCLUSION_SELECTOR)) return false;
+      if (anchor.closest('button, [role="button"]')) return false;
+      const href = anchor.getAttribute('href') ?? '';
+      return /(^|\/\/)(www\.)?linkedin\.com\/(in|company|school)\//i.test(href) || /^\/(in|company|school)\//i.test(href);
+    });
+    const named = name
+      ? anchors.find((anchor) => {
+          const text = cleanInline(rawText(anchor));
+          const aria = cleanInline(anchor.getAttribute('aria-label') ?? '');
+          const lower = name.toLowerCase();
+          return text.toLowerCase().includes(lower) || aria.toLowerCase().includes(lower);
+        })
+      : undefined;
+    const ordered = named ? [named, ...anchors.filter((anchor) => anchor !== named)] : anchors;
+    for (const anchor of ordered) {
+      const href = (anchor as HTMLAnchorElement).href || anchor.getAttribute('href') || '';
+      if (!href || !/linkedin\.com/i.test(href)) continue;
+      const canonical = canonicalizeLinkedInUrl(href);
+      if (/linkedin\.com\/(in|company|school)\//i.test(canonical)) return canonical;
+    }
+    return undefined;
+  }
+
   function extractAuthor(root: Element): { author: Author; profileUrl?: string; capturedName?: string } {
     const nameSelectors = [
       '.update-components-actor__name',
@@ -282,34 +388,23 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       '[class*="actor__name"]',
       '[class*="actor-name"]',
     ];
-    let name = '';
+    let name = authorNameFromAriaLabels(root);
     const header = root.matches(FEED_HEADER_SELECTOR) ? root : root.querySelector(FEED_HEADER_SELECTOR);
-    if (header) {
+    if (!name && header && !header.closest(COMMENT_EXCLUSION_SELECTOR)) {
       const headerText = cleanMultiline(rawText(header));
       if (headerText) name = cleanActorName(headerText);
     }
     if (!name) {
       const nameNode = firstWithText(root, nameSelectors);
-      if (nameNode) name = cleanActorName(nameNode.text);
+      if (nameNode && !nameNode.el.closest(COMMENT_EXCLUSION_SELECTOR)) name = cleanActorName(nameNode.text);
     }
 
-    const actorArea = root.querySelector('.update-components-actor, .feed-shared-actor') ?? root;
-    const profileAnchors = Array.from(actorArea.querySelectorAll('a[href]')).filter((a) => /\/(in|company|school)\//.test(a.getAttribute('href') ?? ''));
-    let profileUrl: string | undefined;
-    for (const anchor of profileAnchors) {
-      const href = (anchor as HTMLAnchorElement).href || anchor.getAttribute('href') || '';
-      if (!href || !/linkedin\.com/i.test(href)) continue;
-      const canonical = canonicalizeLinkedInUrl(href);
-      if (/linkedin\.com\/(in|company|school)\//i.test(canonical)) {
-        profileUrl = canonical;
-        break;
-      }
-    }
+    let profileUrl = findProfileUrl(root, name);
 
     if (!name) {
       // Fallback: actor link text usually starts with the name, then headline/time/Follow.
       const actorLink = root.querySelector('a.update-components-actor__meta, a.feed-shared-actor__meta, a[href*="/in/"], a[href*="/company/"]');
-      if (actorLink) {
+      if (actorLink && !actorLink.closest(COMMENT_EXCLUSION_SELECTOR)) {
         const lines = cleanMultiline(rawText(actorLink)).split('\n').map(cleanInline).filter(Boolean);
         for (const line of lines) {
           if (/^(follow|connect|\+\s*follow|•\s*3rd\+?|3rd\+?)$/i.test(line)) continue;
@@ -321,6 +416,7 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
           }
         }
       }
+      if (!profileUrl) profileUrl = findProfileUrl(root, name);
     }
 
     const headlineNode = firstWithText(root, [
@@ -330,7 +426,7 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       '[class*="feed-shared-actor__description"]',
       '[data-testid="actor-description"]',
     ]);
-    let headline = headlineNode ? cleanInline(headlineNode.text.split('\n')[0]) : '';
+    let headline = headlineNode && !headlineNode.el.closest(COMMENT_EXCLUSION_SELECTOR) ? cleanInline(headlineNode.text.split('\n')[0]) : '';
     if (/^(follow|connect|\d+[smhdw]y?\s*[•·]?.*)$/i.test(headline)) headline = '';
     if (headline.length > 160) headline = truncate(headline, 160);
 
@@ -353,16 +449,18 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     ];
     for (const selector of selectors) {
       const nodes = Array.from(root.querySelectorAll(selector));
+      let best = '';
       for (const node of nodes) {
-        // Skip text that belongs to a comment or a nested shared post with its own actor.
-        if (node.closest(CALLBACK_EXCLUSION_SELECTOR)) continue;
+        // Skip text that belongs to a comment or another post inside the card.
+        if (node.closest(COMMENT_EXCLUSION_SELECTOR)) continue;
         const text = stripSeeMore(rawText(node));
-        if (text.length >= 2) return text.slice(0, 20_000);
+        if (text.length > best.length) best = text;
       }
+      if (best.length >= 2) return best.slice(0, 20_000);
     }
     // Fallback for LinkedIn's hashed/rewritten class names: take the largest
     // post-text paragraph or text block that is not part of a comment or control.
-    const exclusions = '.comments-comment-item, .comments-comment-box, [class*="comments-comment"], [data-postvault-ui], button, [role="button"], .update-components-actor, .feed-shared-actor';
+    const exclusions = `${COMMENT_EXCLUSION_SELECTOR}, button, [role="button"], .update-components-actor, .feed-shared-actor`;
     for (const selector of ['p', '[dir="ltr"]', '[data-testid*="text"]']) {
       let best = '';
       for (const node of Array.from(root.querySelectorAll(selector))) {
@@ -379,34 +477,47 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
   function extractPostPermalink(root: Element, urn: string | undefined): string {
     const anchors = Array.from(root.querySelectorAll('a[href]'));
     for (const anchor of anchors) {
-      const href = (anchor as HTMLAnchorElement).href || anchor.getAttribute('href') || '';
-      if (!/linkedin\.com/i.test(href) || !/\/(feed\/update|posts)\//i.test(href)) continue;
+      if (anchor.closest(COMMENT_EXCLUSION_SELECTOR)) continue;
+      const rawHref = anchor.getAttribute('href') || '';
+      const href = (anchor as HTMLAnchorElement).href || rawHref;
+      if (!/linkedin\.com/i.test(href) && !/^\/(?:feed\/update|posts)\//i.test(rawHref)) continue;
+      if (!/\/(feed\/update|posts)\//i.test(href)) continue;
+      // Accept canonical post permalinks: /feed/update/urn:li:... or
+      // /posts/<slug>-activity-<digits>... (query parameters are dropped).
+      if (!/\/feed\/update\/urn:li:/i.test(href) && !/\/posts\/[^/?#]*-activity-\d{6,}/i.test(href)) continue;
       const url = canonicalizeLinkedInUrl(href);
       if (/\/feed\/update\/urn:li:|linkedin\.com\/posts\//i.test(url)) return url;
     }
-    if (urn) return `https://www.linkedin.com/feed/update/${urn}/`;
+    const cardUrn = urn ?? getUrn(root);
+    if (cardUrn) return linkedInPostUrlForUrn(cardUrn);
     if (/\/(feed\/update|posts)\//i.test(location.pathname)) return canonicalizeLinkedInUrl(location.href);
     return '';
   }
 
   function extractUrl(root: Element, urn: string | undefined): string {
-    return extractPostPermalink(root, urn) || canonicalizeLinkedInUrl(location.href);
+    return extractPostPermalink(root, urn);
   }
 
   function extractOutboundLinks(root: Element, sourceUrl: string): string[] {
     const source = comparableHref(sourceUrl);
     const seen = new Set<string>();
     const links: string[] = [];
+    const linkExclusions = `${COMMENT_EXCLUSION_SELECTOR}, .update-components-actor, .feed-shared-actor, button, [role="button"]`;
     for (const anchor of Array.from(root.querySelectorAll('a[href]'))) {
-      if (anchor.closest('.update-components-actor, .feed-shared-actor, .comments-comment-item, .comments-comment-box, [class*="comments-comment"], [data-postvault-ui], button, [role="button"]')) continue;
+      if (anchor.closest(linkExclusions)) continue;
       const raw = (anchor as HTMLAnchorElement).href || anchor.getAttribute('href') || '';
+      const resolved = resolveLinkedInRedirectUrl(raw);
+      if (!resolved) continue;
       let url: URL;
       try {
-        url = new URL(raw);
+        url = new URL(resolved);
       } catch {
         continue;
       }
       if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+      // Mentions, hashtags and profile links stay on LinkedIn; only keep
+      // destinations that leave LinkedIn.
+      if (/(^|\.)linkedin\.com$/i.test(url.hostname)) continue;
       const href = url.href;
       const key = comparableHref(href);
       if (!key || key === source || seen.has(href)) continue;
@@ -470,7 +581,7 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     const visible = isVisible(el);
     if (options.requireVisible && !visible) return null;
 
-    const urn = getUrn(el);
+    let urn = getUrn(el);
     const { author } = extractAuthor(el);
     const text = extractText(el);
     const authorIsFallback = author.name === 'LinkedIn member';
@@ -478,6 +589,7 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     if (authorIsFallback && text.length < 12) return null;
 
     const url = extractUrl(el, urn);
+    if (!urn) urn = linkedInActivityUrn(url);
     const snippet = truncate(text || (detectMediaKind(el) !== 'none' ? 'Visual post — screenshot captures the content.' : 'No text captured.'), 150);
 
     return {
@@ -528,42 +640,6 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     return selected;
   }
 
-  function scanPosts(): ScanResult {
-    const pageUrl = location.href;
-    const pageTitle = document.title;
-    const pageType: ScanResult['pageType'] = /\/(feed\/update|posts)\//i.test(location.pathname) ? 'post' : /\/feed\/?/i.test(location.pathname) ? 'feed' : 'other';
-    const roots = collectPostRoots();
-    const posts: DetectedPost[] = [];
-    const seenUrns = new Set<string>();
-    for (const root of roots) {
-      const post = extractPost(root, { requireVisible: true });
-      if (!post) continue;
-      // A page-level post detail page may contain the same post in the main column and in a right rail; keep the largest.
-      if (post.urn && seenUrns.has(post.urn)) continue;
-      if (post.urn) seenUrns.add(post.urn);
-      posts.push(post);
-      if (posts.length >= 8) break;
-    }
-    // Deduplicate identical URLs without URNs.
-    const unique: DetectedPost[] = [];
-    const seenUrls = new Set<string>();
-    for (const post of posts) {
-      if (!post.urn && seenUrls.has(post.url)) continue;
-      seenUrls.add(post.url);
-      unique.push(post);
-    }
-    unique.sort((a, b) => (a.rect?.top ?? 0) - (b.rect?.top ?? 0));
-    return { supported: true, pageType, pageTitle, pageUrl, posts: unique };
-  }
-
-  function findRootByKey(key: string): Element | null {
-    const roots = collectPostRoots();
-    for (const root of roots) {
-      if (keyFor(root) === key) return root;
-    }
-    return null;
-  }
-
   interface InlineSaveAction {
     host: HTMLDivElement;
     button: HTMLButtonElement;
@@ -572,6 +648,337 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
   }
 
   const inlineActions = new WeakMap<Element, InlineSaveAction>();
+
+  function captureGeometryFor(root: Element): { rect: { top: number; left: number; width: number; height: number }; viewport: { width: number; height: number; dpr: number } } | null {
+    const r = root.getBoundingClientRect();
+    const left = Math.max(0, Math.ceil(r.left));
+    const top = Math.max(0, Math.ceil(r.top));
+    const right = Math.min(innerWidth, Math.floor(r.right));
+    const bottom = Math.min(innerHeight, Math.floor(r.bottom));
+    const width = right - left;
+    const height = bottom - top;
+    if (width < 40 || height < 40) return null;
+    return {
+      rect: { top, left, width, height },
+      viewport: { width: innerWidth, height: innerHeight, dpr: window.devicePixelRatio || 1 },
+    };
+  }
+
+  let noticeHost: HTMLDivElement | null = null;
+  let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  let noticeClearTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const NOTICE_VISIBLE_MS = 2000;
+  const NOTICE_FADE_MS = 250;
+  const STITCH_BOTTOM_GAP = 8;
+  const STITCH_PAINT_MS = 90;
+  const VISIBLE_CAPTURE_SPACING_MS = 560;
+  let lastVisibleCaptureAt = 0;
+
+  function wait(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function nextPaint(): Promise<void> {
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }
+
+  async function requestVisibleTabCapture(): Promise<string> {
+    const sinceLast = Date.now() - lastVisibleCaptureAt;
+    if (lastVisibleCaptureAt > 0 && sinceLast < VISIBLE_CAPTURE_SPACING_MS) {
+      await wait(VISIBLE_CAPTURE_SPACING_MS - sinceLast);
+    }
+    return new Promise((resolve, reject) => {
+      try {
+        chrome.runtime.sendMessage(
+          { type: 'CAPTURE_VISIBLE_TAB' },
+          (response?: { ok?: boolean; dataUrl?: string; error?: string }) => {
+            const runtimeError = chrome.runtime.lastError;
+            lastVisibleCaptureAt = Date.now();
+            if (runtimeError || !response) {
+              reject(new Error(runtimeError?.message || response?.error || 'Screenshot capture failed.'));
+              return;
+            }
+            if (!response.ok || typeof response.dataUrl !== 'string' || !/^data:image\//i.test(response.dataUrl)) {
+              reject(new Error(response.error || 'Screenshot capture failed.'));
+              return;
+            }
+            resolve(response.dataUrl);
+          },
+        );
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error('Screenshot capture failed.'));
+      }
+    });
+  }
+
+  function loadCaptureImage(dataUrl: string): Promise<HTMLImageElement> {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('The screenshot image could not be decoded.'));
+      image.src = dataUrl;
+    });
+  }
+
+  function findScrollContainer(root: Element): HTMLElement | null {
+    let node = root.parentElement;
+    while (node && node !== document.body && node !== document.documentElement) {
+      const style = getComputedStyle(node);
+      const overflowY = style.overflowY;
+      if ((overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') && node.scrollHeight > node.clientHeight + 4) {
+        return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function scrollCaptureBy(delta: number, container: HTMLElement | null): void {
+    if (!delta) return;
+    if (container) container.scrollTop += delta;
+    else window.scrollTo(window.scrollX, window.scrollY + delta);
+  }
+
+  /** Fixed/sticky horizontal bars hugging the top of the viewport (LinkedIn's global nav). */
+  function findStickyTopBars(root: Element): HTMLElement[] {
+    const bars: HTMLElement[] = [];
+    const seen = new Set<Element>();
+    const consider = (el: Element | null): void => {
+      if (!(el instanceof HTMLElement) || seen.has(el)) return;
+      seen.add(el);
+      if (el === root || el.contains(root) || root.contains(el)) return;
+      if (el.closest('[data-postvault-ui]') || el.hasAttribute('data-postvault-notice')) return;
+      const style = getComputedStyle(el);
+      if (style.position !== 'fixed' && style.position !== 'sticky') return;
+      if (style.visibility === 'hidden' || style.display === 'none') return;
+      const rect = el.getBoundingClientRect();
+      if (rect.height < 18 || rect.height > 180) return;
+      if (rect.width < window.innerWidth * 0.5) return;
+      if (rect.top > 8 || rect.bottom <= 0) return;
+      bars.push(el);
+    };
+    document
+      .querySelectorAll(
+        'header, #global-nav, .global-nav, [role="banner"], [data-testid="top-nav"], [class*="global-nav"], [style*="position: fixed"], [style*="position: sticky"]',
+      )
+      .forEach(consider);
+    for (const child of Array.from(document.body?.children ?? [])) {
+      consider(child);
+      for (const nested of Array.from(child.children)) consider(nested);
+    }
+    return bars;
+  }
+
+  function hideStickyTopBars(root: Element): () => void {
+    const bars = findStickyTopBars(root).map((el) => ({
+      el,
+      value: el.style.getPropertyValue('visibility'),
+      priority: el.style.getPropertyPriority('visibility'),
+    }));
+    for (const bar of bars) bar.el.style.setProperty('visibility', 'hidden', 'important');
+    return () => {
+      for (const bar of bars) {
+        if (bar.value) bar.el.style.setProperty('visibility', bar.value, bar.priority);
+        else bar.el.style.removeProperty('visibility');
+      }
+    };
+  }
+
+  interface StitchedScreenshot {
+    dataUrl: string;
+    width: number;
+    height: number;
+    segments: number;
+    partial: boolean;
+  }
+
+  /**
+   * Scrolls the post through the viewport and stitches consecutive viewport
+   * segments into one low-resolution JPEG. Restores the original scroll
+   * position and any temporarily hidden LinkedIn sticky bars in all cases.
+   * Returns the segments captured so far if a later segment fails.
+   */
+  async function captureFullPostScreenshot(root: Element, actionHost: HTMLElement): Promise<StitchedScreenshot | null> {
+    const initialRect = root.getBoundingClientRect();
+    const leftCss = Math.max(0, Math.round(initialRect.left));
+    const rightCss = Math.min(window.innerWidth, Math.round(initialRect.right));
+    const cssWidth = rightCss - leftCss;
+    const fullHeight = Math.round(initialRect.height);
+    if (cssWidth < 40 || fullHeight < 40) return null;
+
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const capHeight = stitchHeightCap(viewportHeight, fullHeight);
+    const dpr = window.devicePixelRatio || 1;
+    const output = fitStitchDimensions(cssWidth * dpr, capHeight * dpr);
+    if (output.width < 1 || output.height < 1) return null;
+
+    const scrollContainer = findScrollContainer(root);
+    const originalWindowX = window.scrollX;
+    const originalWindowY = window.scrollY;
+    const originalContainerTop = scrollContainer?.scrollTop ?? 0;
+    const restoreSticky = hideStickyTopBars(root);
+    const previousActionVisibility = actionHost.style.visibility;
+    actionHost.style.setProperty('visibility', 'hidden', 'important');
+
+    let working: HTMLCanvasElement | null = null;
+    let context: CanvasRenderingContext2D | null = null;
+    let sliceStart = 0;
+    let segments = 0;
+    let partial = false;
+
+    try {
+      working = document.createElement('canvas');
+      working.width = output.width;
+      working.height = output.height;
+      context = working.getContext('2d');
+      if (!context) return null;
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = 'high';
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, output.width, output.height);
+
+      while (sliceStart < capHeight - 1 && segments < 12) {
+        const overlap = segments === 0 ? 0 : STITCH_OVERLAP;
+        const anchor = Math.max(0, sliceStart - overlap);
+        const rectBefore = root.getBoundingClientRect();
+        scrollCaptureBy(rectBefore.top + anchor - STITCH_TOP_GAP, scrollContainer);
+        await nextPaint();
+        await wait(STITCH_PAINT_MS);
+
+        const rectAfter = root.getBoundingClientRect();
+        const sliceViewportY = Math.max(0, rectAfter.top + sliceStart);
+        const available = viewportHeight - STITCH_BOTTOM_GAP - sliceViewportY;
+        if (available < 12) {
+          partial = true;
+          break;
+        }
+        const sliceLength = Math.min(available, capHeight - sliceStart);
+        let dataUrl: string;
+        try {
+          dataUrl = await requestVisibleTabCapture();
+        } catch (error) {
+          console.warn('[PostVault] screenshot segment failed', error);
+          partial = true;
+          break;
+        }
+        const image = await loadCaptureImage(dataUrl);
+        const imageWidth = image.naturalWidth || viewportWidth;
+        const imageHeight = image.naturalHeight || viewportHeight;
+        const scaleX = imageWidth / viewportWidth;
+        const scaleY = imageHeight / viewportHeight;
+        const sx = Math.max(0, Math.min(imageWidth - 1, Math.round(leftCss * scaleX)));
+        const sw = Math.max(1, Math.min(imageWidth - sx, Math.round(cssWidth * scaleX)));
+        const sy = Math.max(0, Math.min(imageHeight - 1, Math.round(sliceViewportY * scaleY)));
+        const sh = Math.max(1, Math.min(imageHeight - sy, Math.round(sliceLength * scaleY)));
+        const destY = (sliceStart / capHeight) * output.height;
+        const destHeight = (sliceLength / capHeight) * output.height;
+        context.drawImage(image, sx, sy, sw, sh, 0, destY, output.width, destHeight);
+        segments += 1;
+        sliceStart += sliceLength;
+        if (sliceLength < 4) break;
+      }
+
+      if (!working || !context || segments === 0) return null;
+      const finalHeight = Math.max(1, Math.min(output.height, Math.round((sliceStart / capHeight) * output.height)));
+      let finalCanvas = working;
+      if (finalHeight < output.height) {
+        const cropped = document.createElement('canvas');
+        cropped.width = output.width;
+        cropped.height = finalHeight;
+        const croppedContext = cropped.getContext('2d');
+        if (!croppedContext) return null;
+        croppedContext.drawImage(working, 0, 0, output.width, finalHeight, 0, 0, output.width, finalHeight);
+        finalCanvas = cropped;
+      }
+      const dataUrl = finalCanvas.toDataURL('image/jpeg', SCREENSHOT_JPEG_QUALITY);
+      if (!dataUrl.startsWith('data:image/jpeg')) return null;
+      return {
+        dataUrl,
+        width: finalCanvas.width,
+        height: finalCanvas.height,
+        segments,
+        partial: partial || sliceStart < capHeight - 1,
+      };
+    } catch (error) {
+      console.warn('[PostVault] full-post screenshot unavailable', error);
+      return null;
+    } finally {
+      restoreSticky();
+      if (previousActionVisibility) actionHost.style.visibility = previousActionVisibility;
+      else actionHost.style.removeProperty('visibility');
+      if (scrollContainer) scrollContainer.scrollTop = originalContainerTop;
+      window.scrollTo(originalWindowX, originalWindowY);
+    }
+  }
+
+  function hideCaptureNotice(): void {
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+      noticeTimer = undefined;
+    }
+    if (noticeClearTimer) {
+      clearTimeout(noticeClearTimer);
+      noticeClearTimer = undefined;
+    }
+    const box = noticeHost?.shadowRoot?.querySelector('.pv-notice') as HTMLDivElement | null;
+    if (box) {
+      box.classList.remove('is-visible');
+      box.textContent = '';
+      box.removeAttribute('data-kind');
+    }
+  }
+
+  function showCaptureNotice(kind: 'captured' | 'already-saved' | 'error', author?: string): void {
+    if (!document.documentElement) return;
+    if (!noticeHost || !noticeHost.isConnected) {
+      const host = document.createElement('div');
+      host.dataset.postvaultNotice = 'true';
+      host.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483647;pointer-events:none;';
+      const shadow = host.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = `
+        :host { font: 600 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+        .pv-notice { max-width: 340px; padding: 10px 14px; border-radius: 12px; background: #17212b; color: #fff; box-shadow: 0 16px 34px -14px rgba(8, 10, 16, 0.55); opacity: 0; transform: translateY(-6px); transition: opacity 0.25s ease, transform 0.25s ease; }
+        .pv-notice.is-visible { opacity: 1; transform: translateY(0); transition-duration: 0.12s; }
+        .pv-notice[data-kind="captured"] { background: #065f46; }
+        .pv-notice[data-kind="already-saved"] { background: #1f2937; }
+        .pv-notice[data-kind="error"] { background: #7f1d1d; }
+      `;
+      const box = document.createElement('div');
+      box.className = 'pv-notice';
+      box.setAttribute('role', 'status');
+      box.setAttribute('aria-live', 'polite');
+      shadow.append(style, box);
+      document.documentElement.append(host);
+      noticeHost = host;
+    }
+    const box = noticeHost.shadowRoot?.querySelector('.pv-notice') as HTMLDivElement | null;
+    if (!box) return;
+    if (noticeTimer) clearTimeout(noticeTimer);
+    if (noticeClearTimer) clearTimeout(noticeClearTimer);
+    const name = author?.trim();
+    let message: string;
+    if (kind === 'captured') message = name ? `Post by "${name}" was captured` : 'Post captured';
+    else if (kind === 'already-saved') message = name ? `Post by "${name}" was already saved` : 'Post was already saved';
+    else message = 'Could not save this post';
+    box.dataset.kind = kind;
+    box.textContent = message;
+    box.classList.remove('is-visible');
+    // Restart the entrance transition when a new save happens quickly.
+    void box.offsetWidth;
+    box.classList.add('is-visible');
+    noticeTimer = setTimeout(() => {
+      box.classList.remove('is-visible');
+      noticeClearTimer = setTimeout(() => {
+        if (!box.classList.contains('is-visible')) {
+          box.textContent = '';
+          box.removeAttribute('data-kind');
+        }
+      }, NOTICE_FADE_MS);
+    }, NOTICE_VISIBLE_MS);
+  }
 
   function createInlineSaveAction(root: Element): InlineSaveAction {
     const host = document.createElement('div');
@@ -607,9 +1014,10 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       event.stopPropagation();
       if (button.disabled) return;
       const { author, capturedName } = extractAuthor(root);
-      const urn = getUrn(root);
-      const sourceUrl = extractPostPermalink(root, urn);
-      const post = {
+      const foundUrn = getUrn(root);
+      const sourceUrl = extractPostPermalink(root, foundUrn);
+      const urn = foundUrn ?? linkedInActivityUrn(sourceUrl);
+      const postBase = {
         postUrn: urn,
         sourceUrl,
         authorName: capturedName,
@@ -621,34 +1029,76 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
       button.disabled = true;
       button.textContent = 'Saving…';
       status.textContent = '';
-      try {
-        chrome.runtime.sendMessage({ type: 'SAVE_POST_FROM_PAGE', post }, (response: { ok?: boolean; error?: string; missingFields?: string[]; alreadySaved?: boolean } | undefined) => {
-          const runtimeError = chrome.runtime.lastError;
-          if (runtimeError || !response) {
-            button.disabled = false;
-            button.textContent = 'Save to PostVault';
-            status.textContent = 'Could not save this post. Check the extension and try again.';
-            return;
-          }
-          if (!response.ok) {
-            button.disabled = false;
-            button.textContent = 'Save to PostVault';
-            status.textContent = response.error || 'Nothing was saved.';
-            return;
-          }
-          button.textContent = response.alreadySaved ? 'Already saved' : 'Saved';
-          const missing = response.missingFields ?? [];
-          status.textContent = missing.length
-            ? `${response.alreadySaved ? 'Already saved' : 'Saved'}; missing: ${missing.join(', ')}.`
-            : response.alreadySaved
-              ? 'Already saved to your local library.'
-              : 'Saved to your local library.';
-        });
-      } catch {
-        button.disabled = false;
-        button.textContent = 'Save to PostVault';
-        status.textContent = 'Could not save this post. Check the extension and try again.';
-      }
+      hideCaptureNotice();
+      // Keep PostVault's own control out of the captured post screenshot.
+      host.style.visibility = 'hidden';
+      const restoreAction = () => {
+        host.style.visibility = '';
+      };
+      const sendSave = async () => {
+        let stitched: StitchedScreenshot | null = null;
+        try {
+          stitched = await captureFullPostScreenshot(root, host);
+        } catch {
+          stitched = null;
+        }
+        // Geometry fallback for the background crop (used when stitching produced nothing).
+        const post = {
+          ...postBase,
+          capture: captureGeometryFor(root),
+          screenshot: stitched ? { dataUrl: stitched.dataUrl, width: stitched.width, height: stitched.height } : undefined,
+        };
+        try {
+          chrome.runtime.sendMessage(
+            { type: 'SAVE_POST_FROM_PAGE', post },
+            (response:
+              | { ok?: boolean; error?: string; missingFields?: string[]; alreadySaved?: boolean; screenshotSaved?: boolean; screenshotError?: string }
+              | undefined) => {
+              const runtimeError = chrome.runtime.lastError;
+              restoreAction();
+              if (runtimeError || !response) {
+                button.disabled = false;
+                button.textContent = 'Save to PostVault';
+                status.textContent = 'Could not save this post. Check the extension and try again.';
+                showCaptureNotice('error');
+                return;
+              }
+              if (!response.ok) {
+                button.disabled = false;
+                button.textContent = 'Save to PostVault';
+                status.textContent = response.error || 'Nothing was saved.';
+                showCaptureNotice('error');
+                return;
+              }
+              button.textContent = response.alreadySaved ? 'Already saved' : 'Saved';
+              showCaptureNotice(response.alreadySaved ? 'already-saved' : 'captured', capturedName);
+              const missing = response.missingFields ?? [];
+              let text = '';
+              if (missing.length) {
+                text = `${response.alreadySaved ? 'Already saved' : 'Saved'}; missing: ${missing.join(', ')}.`;
+              } else if (response.alreadySaved) {
+                text = 'Already saved to your local library.';
+              } else {
+                text = 'Saved to your local library.';
+              }
+              if (!response.alreadySaved && response.screenshotSaved === false) {
+                text = `${text} Screenshot unavailable.`;
+              }
+              status.textContent = text;
+            },
+          );
+        } catch {
+          restoreAction();
+          button.disabled = false;
+          button.textContent = 'Save to PostVault';
+          status.textContent = 'Could not save this post. Check the extension and try again.';
+          showCaptureNotice('error');
+        }
+      };
+      // Let the hidden state paint before Chrome captures the visible tab segments.
+      setTimeout(() => {
+        void sendSave();
+      }, 32);
     });
     root.prepend(host);
     inlineActions.set(root, action);
@@ -684,111 +1134,6 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     }
   }
 
-  async function waitForImages(root: Element): Promise<void> {
-    const images = Array.from(root.querySelectorAll('img')).slice(0, 8) as HTMLImageElement[];
-    await Promise.all(
-      images.map(
-        (img) =>
-          new Promise<void>((resolve) => {
-            if (img.complete) {
-              resolve();
-              return;
-            }
-            let settled = false;
-            const finish = () => {
-              if (settled) return;
-              settled = true;
-              resolve();
-            };
-            img.addEventListener('load', finish, { once: true });
-            img.addEventListener('error', finish, { once: true });
-            setTimeout(finish, 700);
-          }),
-      ),
-    );
-  }
-
-  async function preparePost(key: string): Promise<CapturedPostRect> {
-    let root = findRootByKey(key);
-    if (!root) {
-      // A post might have been recycled by React; scan once more after a tick.
-      await wait(80);
-      root = findRootByKey(key);
-    }
-    if (!root) return { ok: false, key, reason: 'That post is no longer on screen. Scroll back to it and refresh.' };
-
-    root.scrollIntoView({ behavior: 'auto', block: 'start' });
-    const firstRect = root.getBoundingClientRect();
-    // scrollIntoView aligns to y=0; nudge so the sticky nav doesn't cover the author strip.
-    const desiredTop = Math.min(SCROLL_OFFSET, Math.max(8, innerHeight * 0.06));
-    const delta = firstRect.top - desiredTop;
-    if (Math.abs(delta) > 1) window.scrollBy({ top: delta, left: 0, behavior: 'auto' });
-
-    await wait(280);
-    await waitForImages(root);
-    await wait(120);
-
-    const r = root.getBoundingClientRect();
-    const left = Math.max(0, Math.ceil(r.left));
-    const top = Math.max(0, Math.ceil(r.top));
-    const right = Math.min(innerWidth, Math.floor(r.right));
-    const bottom = Math.min(innerHeight, Math.floor(r.bottom));
-    const width = right - left;
-    const height = bottom - top;
-    if (width < 180 || height < 48) {
-      return { ok: false, key, reason: 'Most of this post is off screen. Scroll it into view and try again.' };
-    }
-    return {
-      ok: true,
-      key,
-      rect: { top, left, width, height },
-      viewport: { width: innerWidth, height: innerHeight, dpr: window.devicePixelRatio || 1 },
-    };
-  }
-
-  function extractPage(): ExtractedPage {
-    const meta = (selector: string): string => {
-      const el = document.querySelector(selector) as HTMLMetaElement | null;
-      return el?.content ? cleanInline(el.content) : '';
-    };
-    const canonical = (document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null)?.href;
-    const h1 = document.querySelector('h1');
-    const title = meta('meta[property="og:title"]') || (h1 ? cleanInline(rawText(h1)) : '') || document.title || 'LinkedIn page';
-    return {
-      title: title.replace(/\s*\|\s*LinkedIn\s*$/i, '').slice(0, 180),
-      url: canonicalizeLinkedInUrl(canonical || location.href),
-      description: meta('meta[property="og:description"]') || meta('meta[name="description"]') || '',
-      siteName: meta('meta[property="og:site_name"]') || 'LinkedIn',
-      author: meta('meta[name="author"]') || undefined,
-    };
-  }
-
-  // Tell an open side panel when scrolling reveals a different set of posts.
-  let lastSignature = '';
-  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-  function announceVisiblePosts(): void {
-    if (scrollTimer) clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => {
-      let signature = '';
-      try {
-        const result = scanPosts();
-        signature = result.posts.map((p) => p.key).join('|');
-      } catch {
-        return;
-      }
-      if (signature === lastSignature) return;
-      lastSignature = signature;
-      try {
-        chrome.runtime.sendMessage({ type: 'PV_POSTS_CHANGED' }, () => void chrome.runtime.lastError);
-      } catch {
-        // Extension was reloaded; ignore.
-      }
-    }, 320);
-  }
-
-  window.addEventListener('scroll', announceVisiblePosts, { passive: true });
-  window.addEventListener('resize', announceVisiblePosts, { passive: true });
-
   let actionSyncTimer: ReturnType<typeof setTimeout> | undefined;
   const scheduleInlineActionSync = () => {
     if (actionSyncTimer) clearTimeout(actionSyncTimer);
@@ -805,29 +1150,11 @@ const SCROLL_OFFSET = 64; // Keeps the card clear of LinkedIn's sticky top navig
     });
   }
 
-  chrome.runtime.onMessage.addListener((message: { type?: string; key?: string }, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((message: { type?: string }, _sender, sendResponse) => {
     if (!message || typeof message.type !== 'string') return undefined;
-    switch (message.type) {
-      case 'PV_PING':
-        sendResponse({ ok: true, supported: true });
-        return undefined;
-      case 'PV_SCAN':
-        try {
-          sendResponse(scanPosts());
-        } catch (error) {
-          sendResponse({ supported: false, pageType: 'other', pageTitle: document.title, pageUrl: location.href, posts: [], error: String(error) });
-        }
-        return undefined;
-      case 'PV_PREPARE':
-        preparePost(message.key ?? '')
-          .then(sendResponse)
-          .catch((error) => sendResponse({ ok: false, key: message.key ?? '', reason: String(error) }));
-        return true;
-      case 'PV_EXTRACT_PAGE':
-        sendResponse(extractPage());
-        return undefined;
-      default:
-        return undefined;
+    if (message.type === 'PV_PING') {
+      sendResponse({ ok: true, supported: true });
     }
+    return undefined;
   });
 })();

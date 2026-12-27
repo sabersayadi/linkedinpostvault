@@ -14,6 +14,7 @@ import {
   fromDatetimeLocal,
   initials,
   nextMondayMorning,
+  sourceUrlForItem,
   toDateInput,
   toDatetimeLocal,
   tomorrowMorning,
@@ -85,7 +86,9 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const [categoryBusy, setCategoryBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const shotUrl = useScreenshotUrl(item.id, item.hasScreenshot);
+  const shot = useScreenshotUrl(item.id, item.hasScreenshot);
+  const shotUrl = shot.url;
+  const itemUrl = sourceUrlForItem(item);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const lastIdRef = useRef(item.id);
   const dirtyRef = useRef(false);
@@ -289,7 +292,8 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const entries = useMemo(() => tagEntries(item), [item]);
   const reminderTs = fromDatetimeLocal(draft.reminderAt);
   const taskDueTs = fromDateInput(draft.taskDue);
-  const ocrBusy = item.hasScreenshot && (item.ocr.status === 'pending' || item.ocr.status === 'processing');
+  const screenshotMissing = item.hasScreenshot && shot.status === 'missing';
+  const ocrBusy = item.hasScreenshot && !screenshotMissing && (item.ocr.status === 'pending' || item.ocr.status === 'processing');
   const ocrDone = item.hasScreenshot && item.ocr.status === 'done';
   const isArticle = item.kind !== 'post';
   const title = isArticle ? item.pageTitle || item.author.name : item.author.name;
@@ -313,9 +317,9 @@ export function DetailDrawer(props: DetailDrawerProps) {
               {item.isDemo && <span className="pill pill-neutral drawer-demo">Demo</span>}
             </span>
             <div className="drawer-head-buttons">
-              {item.url && (
-                <a className="btn btn-secondary btn-sm" href={item.url} target="_blank" rel="noreferrer">
-                  <Icon name="external" size={13} /> LinkedIn
+              {itemUrl && (
+                <a className="btn btn-primary btn-sm drawer-original" href={itemUrl} target="_blank" rel="noreferrer" title="Open original post on LinkedIn">
+                  <Icon name="external" size={13} /> Open original post
                 </a>
               )}
               <button type="button" className="icon-btn" onClick={handleClose} aria-label="Close details" title="Close">
@@ -355,7 +359,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
                           url: shotUrl,
                           caption: isArticle ? title : `${item.author.name} on LinkedIn`,
                           subtitle: item.screenshot ? `${item.screenshot.width}×${item.screenshot.height} · ${formatBytes(item.screenshot.bytes)}` : undefined,
-                          itemUrl: item.url,
+                          itemUrl,
                         })
                       }
                       aria-label="View screenshot full size"
@@ -365,6 +369,20 @@ export function DetailDrawer(props: DetailDrawerProps) {
                         <Icon name="eye" size={14} /> View full size
                       </span>
                     </button>
+                  ) : screenshotMissing ? (
+                    <div className="drawer-shot-missing" role="status">
+                      <span className="drawer-shot-missing-icon">
+                        <Icon name="image" size={20} />
+                      </span>
+                      <div>
+                        <strong>Screenshot unavailable</strong>
+                        <p>The screenshot image is missing from local storage. The post text and links are still saved.</p>
+                      </div>
+                      <input ref={fileRef} type="file" accept="image/*" className="sr-only" onChange={(event) => void handleFile(event)} tabIndex={-1} />
+                      <button type="button" className="btn btn-secondary btn-sm" disabled={uploading} onClick={() => fileRef.current?.click()}>
+                        {uploading ? <span className="spinner" /> : <Icon name="upload" size={13} />} {uploading ? 'Adding…' : 'Add image'}
+                      </button>
+                    </div>
                   ) : (
                     <div className="drawer-shot-loading skeleton" aria-hidden="true" />
                   )}
@@ -405,6 +423,9 @@ export function DetailDrawer(props: DetailDrawerProps) {
                     </span>
                   )}
                 </div>
+                {screenshotMissing && (
+                  <p className="panel-empty">The screenshot file is missing from local storage, so its text cannot be read. Attach a replacement image above.</p>
+                )}
                 {ocrBusy && (
                   <p className="panel-loading">
                     <span className="spinner" /> Reading the screenshot on this device — tags update when it finishes.
@@ -446,6 +467,14 @@ export function DetailDrawer(props: DetailDrawerProps) {
               <div className="drawer-article-text">
                 <span className="panel-title">
                   <Icon name="note" size={14} /> Page description
+                </span>
+                <p>{item.text}</p>
+              </div>
+            )}
+            {!isArticle && item.text.trim() && (
+              <div className="drawer-article-text drawer-post-text">
+                <span className="panel-title">
+                  <Icon name="note" size={14} /> Post text
                 </span>
                 <p>{item.text}</p>
               </div>
@@ -749,7 +778,14 @@ export function DetailDrawer(props: DetailDrawerProps) {
               <Icon name="clock" size={12} /> Saved {formatDateTime(item.savedAt)}
             </span>
             <span>
-              <Icon name="link" size={12} /> {item.url ? item.url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 58) : 'Source URL unavailable'}
+              <Icon name="link" size={12} />{' '}
+              {itemUrl ? (
+                <a href={itemUrl} target="_blank" rel="noreferrer" title={itemUrl}>
+                  {itemUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 58)}
+                </a>
+              ) : (
+                'Source URL unavailable'
+              )}
             </span>
           </footer>
           <div className="drawer-danger">

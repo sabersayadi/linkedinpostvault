@@ -10,12 +10,12 @@
 
 import type { OcrResponse } from './offscreen';
 import { enrichWithAi } from './lib/ai';
-import { getAllItems, getItem, getItemsByUrls, getScreenshot, mutateItem, saveItemWithScreenshot } from './lib/db';
-import { createItem, missingPostCaptureFields, POST_CAPTURE_FIELDS } from './lib/items';
+import { getAllItems, getItem, getScreenshot, mutateItem, saveItemWithScreenshot } from './lib/db';
+import { attachScreenshot, createItem, missingPostCaptureFields, POST_CAPTURE_FIELDS } from './lib/items';
 import { getSettings, isValidAiConfig } from './lib/settings';
 import { autoTagsForItem } from './lib/tags';
-import type { SavedItem } from './lib/types';
-import { canonicalizeLinkedInUrl, isLinkedInUrl, linkedInActivityUrn, truncate } from './lib/utils';
+import type { SavedItem, ScreenshotInfo } from './lib/types';
+import { canonicalizeLinkedInUrl, isLinkedInUrl, linkedInActivityUrn, linkedInPostUrlForUrn, truncate } from './lib/utils';
 
 const ALARM_PREFIX = 'postvault.reminder.';
 const NOTIFICATION_PREFIX = 'postvault.reminder.';
@@ -383,6 +383,141 @@ function respondAsync(promise: Promise<unknown>, sendResponse: (response?: unkno
   return true;
 }
 
+function normalizeCaptureValue(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function findDuplicateCapture(
+  items: SavedItem[],
+  target: { sourceUrl: string; postUrn?: string; authorName: string; text: string },
+): SavedItem | undefined {
+  const author = normalizeCaptureValue(target.authorName);
+  const text = normalizeCaptureValue(target.text);
+  return items.find((item) => {
+    if (target.sourceUrl && item.url === target.sourceUrl) return true;
+    if (target.postUrn && item.postUrn === target.postUrn) return true;
+    if (!author || !text) return false;
+    return normalizeCaptureValue(item.author?.name ?? '') === author && normalizeCaptureValue(item.text ?? '') === text;
+  });
+}
+
+interface CaptureMessageRect {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+interface CaptureMessageViewport {
+  width: number;
+  height: number;
+  dpr?: number;
+}
+
+function parseCaptureGeometry(
+  value: unknown,
+): { rect: CaptureMessageRect; viewport: CaptureMessageViewport } | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as { rect?: Partial<CaptureMessageRect>; viewport?: Partial<CaptureMessageViewport> };
+  const rect = raw.rect;
+  const viewport = raw.viewport;
+  if (!rect || !viewport) return null;
+  const numbers = [rect.top, rect.left, rect.width, rect.height, viewport.width, viewport.height];
+  if (!numbers.every((number) => typeof number === 'number' && Number.isFinite(number))) return null;
+  if ((rect.width ?? 0) < 40 || (rect.height ?? 0) < 40 || (viewport.width ?? 0) < 1 || (viewport.height ?? 0) < 1) return null;
+  return {
+    rect: { top: rect.top as number, left: rect.left as number, width: rect.width as number, height: rect.height as number },
+    viewport: {
+      width: viewport.width as number,
+      height: viewport.height as number,
+      dpr: typeof viewport.dpr === 'number' ? viewport.dpr : undefined,
+    },
+  };
+}
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) throw new Error('The browser screenshot was empty.');
+  const header = dataUrl.slice(0, comma);
+  const binary = atob(dataUrl.slice(comma + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  const mime = header.match(/^data:([^;,]+)/i)?.[1] || 'image/jpeg';
+  return new Blob([bytes], { type: mime });
+}
+
+interface CaptureImagePayload {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+function parseCaptureImage(value: unknown): CaptureImagePayload | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as { dataUrl?: unknown; width?: unknown; height?: unknown };
+  if (typeof raw.dataUrl !== 'string') return null;
+  if (!/^data:image\/(?:jpeg|png|webp);base64,/i.test(raw.dataUrl)) return null;
+  if (raw.dataUrl.length > 16_000_000) return null;
+  const width = typeof raw.width === 'number' && Number.isFinite(raw.width) ? Math.round(raw.width) : 0;
+  const height = typeof raw.height === 'number' && Number.isFinite(raw.height) ? Math.round(raw.height) : 0;
+  if (width < 1 || height < 1 || width > 20_000 || height > 30_000) return null;
+  return { dataUrl: raw.dataUrl, width, height };
+}
+
+async function captureVisibleTabWithRetry(windowId: number): Promise<string> {
+  let dataUrl = '';
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 95 });
+      break;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0 && /MAX_CAPTURE|quota|exceed|rate/i.test(String(error))) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (!dataUrl) throw lastError ?? new Error('The browser screenshot was empty.');
+  return dataUrl;
+}
+
+async function captureCroppedScreenshot(
+  windowId: number,
+  rect: CaptureMessageRect,
+  viewport: CaptureMessageViewport,
+): Promise<{ blob: Blob; width: number; height: number; mime: string; bytes: number }> {
+  const dataUrl = await captureVisibleTabWithRetry(windowId);
+  const captured = dataUrlToBlob(dataUrl);
+  const bitmap = await createImageBitmap(captured);
+  try {
+    const viewWidth = viewport.width > 0 ? viewport.width : bitmap.width;
+    const viewHeight = viewport.height > 0 ? viewport.height : bitmap.height;
+    const scaleX = bitmap.width / viewWidth;
+    const scaleY = bitmap.height / viewHeight;
+    const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+    const sx = clamp(Math.round(rect.left * scaleX), 0, Math.max(0, bitmap.width - 1));
+    const sy = clamp(Math.round(rect.top * scaleY), 0, Math.max(0, bitmap.height - 1));
+    const sw = clamp(Math.round(rect.width * scaleX), 1, bitmap.width - sx);
+    const sh = clamp(Math.round(rect.height * scaleY), 1, bitmap.height - sy);
+    const scale = Math.min(1, 1600 / sw);
+    const width = Math.max(1, Math.round(sw * scale));
+    const height = Math.max(1, Math.round(sh * scale));
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas is unavailable in the extension worker.');
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(bitmap, sx, sy, sw, sh, 0, 0, width, height);
+    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
+    return { blob, width, height, mime: blob.type || 'image/jpeg', bytes: blob.size };
+  } finally {
+    bitmap.close();
+  }
+}
+
 chrome.runtime.onMessage.addListener((
   message:
     | {
@@ -399,6 +534,8 @@ chrome.runtime.onMessage.addListener((
           authorProfileUrl?: unknown;
           text?: unknown;
           links?: unknown;
+          capture?: unknown;
+          screenshot?: unknown;
         };
       }
     | undefined,
@@ -409,6 +546,25 @@ chrome.runtime.onMessage.addListener((
   if (message.target === 'offscreen') return undefined;
 
   switch (message.type) {
+    case 'CAPTURE_VISIBLE_TAB': {
+      const tab = sender.tab;
+      if (!tab || typeof tab.windowId !== 'number' || !isLinkedInUrl(tab.url ?? '')) {
+        sendResponse({ ok: false, error: 'Screenshots are only available on a LinkedIn tab.' });
+        return undefined;
+      }
+      return respondAsync(
+        (async () => {
+          try {
+            const dataUrl = await captureVisibleTabWithRetry(tab.windowId);
+            return { ok: true, dataUrl };
+          } catch (error) {
+            return { ok: false, error: errorMessage(error) };
+          }
+        })(),
+        sendResponse,
+      );
+    }
+
     case 'SAVE_POST_FROM_PAGE': {
       const pageUrl = sender.tab?.url ?? sender.url ?? '';
       if (!isLinkedInUrl(pageUrl) || !message.post) {
@@ -419,35 +575,98 @@ chrome.runtime.onMessage.addListener((
         (async () => {
           const captured = message.post ?? {};
           const candidateUrl = typeof captured.sourceUrl === 'string' ? captured.sourceUrl.trim() : '';
-          const sourceUrl =
+          const postUrn =
+            linkedInActivityUrn(typeof captured.postUrn === 'string' ? captured.postUrn : undefined) ??
+            linkedInActivityUrn(candidateUrl);
+          let sourceUrl =
             isLinkedInUrl(candidateUrl) && /\/(feed\/update|posts)\//i.test(candidateUrl)
               ? canonicalizeLinkedInUrl(candidateUrl)
               : '';
-          const postUrn = linkedInActivityUrn(typeof captured.postUrn === 'string' ? captured.postUrn : undefined);
+          if (!sourceUrl) sourceUrl = linkedInPostUrlForUrn(postUrn);
           const authorName = typeof captured.authorName === 'string' ? captured.authorName.trim().slice(0, 120) : '';
           const authorHeadline = typeof captured.authorHeadline === 'string' ? captured.authorHeadline.trim().slice(0, 160) : '';
           const authorProfileUrl = typeof captured.authorProfileUrl === 'string' && isLinkedInUrl(captured.authorProfileUrl) ? captured.authorProfileUrl : undefined;
           const text = typeof captured.text === 'string' ? captured.text.trim().slice(0, 20_000) : '';
           const links = Array.isArray(captured.links) ? captured.links.filter((link): link is string => typeof link === 'string').slice(0, 40) : [];
-          const item = createItem({
+          let savedItem = createItem({
             url: sourceUrl,
             postUrn,
             links,
             author: { name: authorName || undefined, headline: authorHeadline || undefined, profileUrl: authorProfileUrl },
             text,
           });
-          const missingFields = missingPostCaptureFields({ text, url: sourceUrl, authorName, links: item.links });
+          const missingFields = missingPostCaptureFields({ text, url: sourceUrl, authorName, links: savedItem.links });
           if (missingFields.length === POST_CAPTURE_FIELDS.length) {
             return { ok: false, error: 'No post text, source URL, author, or outbound link was available. Nothing was saved.', missingFields };
           }
-          if (sourceUrl) {
-            const existing = await getItemsByUrls([sourceUrl]);
-            if (existing[sourceUrl]) return { ok: true, alreadySaved: true, id: existing[sourceUrl], missingFields };
+          // Deduplicate captures of the same post: canonical source URL, activity
+          // URN, or the same author + post text when a URL/URN was unavailable.
+          const existingItems = await getAllItems();
+          const duplicate = findDuplicateCapture(existingItems, {
+            sourceUrl,
+            postUrn,
+            authorName,
+            text: savedItem.text,
+          });
+          if (duplicate) return { ok: true, alreadySaved: true, id: duplicate.id, missingFields };
+
+          // Screenshot failure degrades gracefully: the structured post record still saves.
+          let screenshotError: string | undefined;
+          let screenshotRecord: (ScreenshotInfo & { blob: Blob }) | null = null;
+          let shot: { blob: Blob; width: number; height: number; mime: string; bytes: number } | null = null;
+          const stitched = parseCaptureImage(captured.screenshot);
+          if (stitched) {
+            try {
+              const blob = dataUrlToBlob(stitched.dataUrl);
+              if (blob.size > 0) {
+                const bitmap = await createImageBitmap(blob);
+                const width = bitmap.width || stitched.width;
+                const height = bitmap.height || stitched.height;
+                bitmap.close();
+                shot = { blob, width, height, mime: blob.type || 'image/jpeg', bytes: blob.size };
+              }
+            } catch (error) {
+              console.warn('[PostVault] stitched screenshot rejected', error);
+            }
           }
-          await saveItemWithScreenshot(item);
-          // Inline capture is local-only: don't enqueue the optional external AI pipeline.
-          broadcastChange(item.id);
-          return { ok: true, id: item.id, missingFields };
+          const geometry = parseCaptureGeometry(captured.capture);
+          const tab = sender.tab;
+          if (!shot) {
+            if (geometry && tab && typeof tab.windowId === 'number') {
+              try {
+                shot = await captureCroppedScreenshot(tab.windowId, geometry.rect, geometry.viewport);
+              } catch (error) {
+                screenshotError = errorMessage(error);
+                console.warn('[PostVault] inline screenshot unavailable', error);
+              }
+            } else {
+              screenshotError = 'The post’s visible bounds were unavailable.';
+            }
+          }
+          if (shot) {
+            const info: ScreenshotInfo = {
+              id: savedItem.id,
+              width: shot.width,
+              height: shot.height,
+              mime: shot.mime,
+              bytes: shot.bytes,
+              capturedAt: savedItem.savedAt,
+            };
+            savedItem = attachScreenshot(savedItem, info);
+            screenshotRecord = { ...info, blob: shot.blob };
+          }
+
+          await saveItemWithScreenshot(savedItem, screenshotRecord);
+          // Inline capture stores locally and runs the on-device screenshot pipeline.
+          if (savedItem.hasScreenshot) enqueueProcessing(savedItem.id);
+          broadcastChange(savedItem.id);
+          return {
+            ok: true,
+            id: savedItem.id,
+            missingFields,
+            screenshotSaved: Boolean(screenshotRecord),
+            screenshotError,
+          };
         })(),
         sendResponse,
       );

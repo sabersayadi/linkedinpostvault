@@ -1,22 +1,24 @@
 ---
-tracker_id: ""
+tracker_id: "IRdwvPOX"
 type: epic
 status: in-progress
 title: "Save and organize LinkedIn posts for personal reuse"
 okrs: ["OKR-1"]
 invariants: ["INV-01", "INV-02", "INV-03"]
-sources: ["PROJECT_AIM_AND_ARCHITECTURE.md"]
+sources: ["PROJECT_AIM_AND_ARCHITECTURE.md", "CHANGELOG.md"]
 companions: []
 after: []
 refined: true
 risk: medium
+remote: "https://trello.com/c/IRdwvPOX/2-save-and-organize-linkedin-posts-for-personal-reuse"
+tracker_status: in-progress
 ---
 
 # Save and organize LinkedIn posts for personal reuse
 
 ## Description
 
-PostVault lets its owner save a LinkedIn post from an inline save action on the post in the feed, preserve the post and its outbound links locally, and find it later in useful dashboard categories. This extends the current side-panel save flow with an on-post action and explicit multi-category organization.
+PostVault lets its owner save a LinkedIn post from an inline save action on the post in the feed, preserve the post and its outbound links locally, and find it later in useful dashboard categories. The inline **Save to PostVault** button is the primary per-post action; the side panel is a compact connection/status launcher with a Recent saves list and a top-right capture confirmation notice (built in `0.1.2`). Version `0.1.3` extends screenshots to full stitched posts, shortens the notice to 2s + 0.25s fade, and adds a shared light/dark theme toggle.
 
 ## Outcome
 
@@ -52,6 +54,11 @@ The owner can save a LinkedIn post and its links from an inline action on the po
 - **REQ-14 — Post-scoped screenshot:** WHEN the owner activates the existing per-post save action, the extension shall capture a screenshot cropped to that post's visible bounds, not the whole feed or page.
 - **REQ-15 — Local screenshot association:** WHEN the screenshot crop succeeds, the extension shall store the image under the same saved item's ID in the local screenshot store and make it viewable in the item's dashboard details.
 - **REQ-16 — Screenshot fallback:** IF screenshot capture or cropping fails, THEN the extension shall keep the structured post record and report that the screenshot was not captured.
+- **REQ-17 — Recent saves list:** WHEN saved posts exist and the owner opens the side panel, the extension shall show a compact list of up to 10 recently saved posts in newest-first order with author, short post excerpt, save time, a low-resolution screenshot thumbnail when a screenshot exists (screenshot indicator fallback when none exists), and let the owner open a listed post in the dashboard drawer.
+- **REQ-18 — Capture confirmation notice:** WHEN the owner saves a post from the inline save action and the save succeeds, the extension shall display a transient floating notice at the top-right of the LinkedIn page identifying the saved post's author (for example, `Post by "Maya Chen" was captured`), falling back to a neutral captured message when the author is unavailable.
+- **REQ-19 — Complete post screenshot:** WHEN the owner saves a post taller than the viewport, the extension shall scroll the post into view, temporarily hide LinkedIn's sticky top bar, capture consecutive overlapping viewport segments capped at four viewport heights, stitch them top-to-bottom into one low-resolution JPEG (about 800px wide, quality ~0.68), restore the original scroll position and page chrome, and keep the structured record plus any captured segments if a later segment fails.
+- **REQ-20 — Compact capture notice timing:** WHEN the inline capture confirmation notice is shown, the extension shall keep it visible for 2 seconds and then fade it out over 0.25 seconds.
+- **REQ-21 — Shared dark mode:** The PostVault dashboard and side panel shall default to light and let the owner toggle a small sun/moon icon in the dashboard sidebar footer (with a matching icon in the side-panel header) to switch both interfaces to a dark palette; the theme shall persist in `chrome.storage.local`, sync across open dashboard/side-panel pages, apply before first paint without a flash, and leave LinkedIn and the capture notice unchanged.
 
 ## Story Coverage Matrix
 
@@ -60,6 +67,8 @@ The owner can save a LinkedIn post and its links from an inline action on the po
 | **S1 — Save a post from LinkedIn** | Save a post from its on-page action with its text, source URL, author, and outbound links in the local library. | REQ-01, REQ-02, REQ-03, REQ-04, REQ-05, REQ-06, REQ-07, REQ-08 | INV-01, INV-03 | OKR-1 |
 | **S2 — Categorize and find posts** | Automatically categorize saved posts, let the owner manage multiple assignments, and browse those categories in the dashboard. | REQ-09, REQ-10, REQ-11, REQ-12, REQ-13 | INV-01, INV-02 | OKR-1 |
 | **S3 — Capture the selected post screenshot** | Capture a crop of the selected post from the same inline save action and attach it to the local item without losing structured data on image failure. | REQ-14, REQ-15, REQ-16 | INV-01, INV-03 | — |
+| **S5 — See recent saves and capture confirmation** | Show up to 10 recent saves in a compact side-panel list with author, excerpt, save time, and a low-res screenshot thumbnail where available that opens the dashboard drawer, and show a transient top-right author confirmation notice after an inline save. | REQ-17, REQ-18 | INV-01 | — |
+| **S6 — Complete screenshots, notice timing, and dark mode** | Stitch tall posts into one low-resolution screenshot, shorten the capture notice to 2s visible + 0.25s fade, and add a shared persisted light/dark theme toggle for the dashboard and side panel. | REQ-19, REQ-20, REQ-21 | INV-01 | — |
 
 ## Done when
 
@@ -68,13 +77,18 @@ The owner can save a LinkedIn post and its links from an inline action on the po
 - The extension automatically assigns matching Learning, Action/Task, or Job Opportunity categories without an external AI provider (OKR-1; INV-02).
 - The owner can place one post in multiple categories, change those assignments, reload the app, and still find the post in each selected category (OKR-1; INV-01).
 - The same inline save action attaches a screenshot crop of the selected post's visible bounds when capture succeeds; a screenshot failure never discards the saved text or links (REQ-14–REQ-16; INV-01).
+- A post taller than the viewport is captured as a complete stitched screenshot capped at four viewport heights, low-resolution JPEG, with sticky bar hidden and scroll restored; a failed segment keeps structured data and partial capture (REQ-19; INV-01).
+- The capture confirmation notice stays visible for 2 seconds and fades out over 0.25 seconds (REQ-20).
+- The dashboard and side panel default to light and share a persisted dark mode toggled by small icons in the sidebar footer and side-panel header, syncing live and applying before first paint without a flash (REQ-21; INV-01).
+- The side panel lists up to 10 recent saves in a compact newest-first list with a low-res screenshot thumbnail where available that opens the saved item in the dashboard drawer, and a successful inline save shows a transient top-right confirmation notice naming the author (REQ-17, REQ-18; INV-01).
 - Existing automated tests pass, and the real-page walkthrough verifies the save-to-dashboard journey.
 
 ## Boundaries
 
 - Non-goal: Cloud sync, a PostVault account, or a public/commercial launch.
 - Non-goal: Posting, liking, messaging, or reading LinkedIn content outside the owner's current session.
-- Non-goal: Capturing a screenshot of the whole webpage or neighboring posts; the screenshot is limited to the selected post's visible bounds.
+- Non-goal: Capturing a screenshot of the whole webpage or neighboring posts; the screenshot is limited to the selected post (capped at four viewport heights for tall posts).
+- Non-goal: Restyling LinkedIn itself or the capture notice with dark mode; the dark palette applies only to the PostVault dashboard and side panel.
 - Non-goal: A floating save icon or second per-post save control; the inline Save to PostVault button remains the per-post action.
 - Non-goal: User-created or renamed categories in v1; the initial categories are Learning, Action/Task, and Job Opportunity.
 - Non-goal: Automatically creating an app task or reminder from the Action/Task category; it is a category label only in v1.
@@ -84,11 +98,15 @@ The owner can save a LinkedIn post and its links from an inline action on the po
 ## References
 
 - brief — PROJECT_AIM_AND_ARCHITECTURE.md, sections 1–8
-- architecture — src/content.ts (LinkedIn post detection, per-post action, and visible bounds)
-- architecture — src/lib/capture.ts (visible-tab screenshot crop helper)
+- architecture — src/content.ts (LinkedIn post detection, per-post action, outbound-link resolution, and visible bounds)
+- architecture — src/background.ts (visible-tab capture serving the stitcher and cropped fallback via captureVisibleTab and OffscreenCanvas, persistence, dedupe, OCR queue)
+- architecture — src/content.ts (full-post stitch orchestration), src/lib/screenshot.ts (stitch planning helpers), src/lib/theme.ts and src/ui/useTheme.ts (shared theme state)
+- architecture — src/lib/utils.ts (LinkedIn safety redirect resolution and canonical post URLs)
 - architecture — src/lib/types.ts and src/lib/db.ts (saved item model and local persistence)
 - architecture — src/dashboard/App.tsx and src/dashboard/components/LibraryView.tsx (current library views)
 - architecture — src/dashboard/useScreenshot.ts and src/dashboard/components/DetailDrawer.tsx (stored screenshot display)
+- architecture — src/sidepanel/App.tsx (minimal status panel, Recent saves list, and shared theme toggle)
+- change tracking — CHANGELOG.md and PROJECT_AIM_AND_ARCHITECTURE.md
 
 ## Notes
 
@@ -107,3 +125,14 @@ The owner can save a LinkedIn post and its links from an inline action on the po
 - Decision: 2026-12-24 — No separate UX design artifacts were required for Stories 1 and 2 in v1; the owner asked to build v1 without further questions using the existing dashboard and side-panel patterns.
 - Decision: 2026-12-24 — Story 1's inline-button live walkthrough is superseded by the floating-icon walkthrough in Story 4; Story 1's built result remains unchanged with OKR-1 not verified.
 - Decision: 2026-12-24 — The owner reversed the floating-icon direction and chose the built inline Save to PostVault button per feed post; Story 4 is dropped, REQ-01 is restored to the inline action, and Story 3 waits on Story 1 again.
+- Decision: 2026-12-25 — REQ-01 remains the inline Save to PostVault button; the side-panel scanner, editor, rescan control, and page-link save fallback were removed. The side panel is now a compact connection/status launcher.
+- Decision: 2026-12-25 — Story 3 reuses the inline button for a post-scoped screenshot crop via the background worker; screenshot failure preserves the structured record. Implemented and covered by unit/E2E checks; the owner reported the inline-save fix worked in authenticated Chrome after reloading.
+- Decision: 2026-12-25 — Versioning convention: pre-stable releases stay in `0.1.x` and advance only the patch digit for verified batches; unbuilt/unverified work stays under `[Unreleased]` with no version; `1.0.0` marks the owner-declared stable core workflow, followed by standard SemVer. See CHANGELOG.md.
+- Decision: 2026-12-25 — Current implemented batch was version `0.1.1`; the owner requested a compact Recent saves list (max 10) in the side panel and a top-right capture confirmation notice, tracked as REQ-17, REQ-18, and Story 5.
+- Decision: 2026-12-25 — Owner said "good. let's proceed" and accepted the recommended defaults for Story 5: a row opens the saved post in the dashboard drawer (`dashboard.html?item=<id>`); duplicate saves show `Post by "<author>" was already saved`; the list shows on every side-panel tab whenever saved posts exist; the notice appears only after a successful save and auto-dismisses after about 3 seconds.
+- Built: 2026-12-25 — Story 5 implemented and verified in version `0.1.2`; see story-show-recent-saves-and-confirmation-result.md.
+- Decision: 2026-12-25 — The owner wants a screenshot of the post visible in both the side-panel Recent saves list and the dashboard, and accepts a low-resolution image: each recent-save row shows a small low-res thumbnail of the saved post's screenshot when one exists, falling back to a screenshot indicator/placeholder when no screenshot was captured. The dashboard already shows the post screenshot (card preview and full view in the detail drawer) from the built Story 3/2 work.
+- Decision: 2026-12-25 — Accepted defaults for Story 5 (owner "good. let's proceed"): row opens the dashboard drawer, duplicate notice says `Post by "<author>" was already saved`, list shows on all side-panel tabs when saves exist, notice auto-dismisses after ~3s and shows only on success.
+- Decision: 2026-12-25 — Owner requested the 0.1.3 batch: complete stitched post screenshots at low quality (tall posts may take ~1–2s), dark-mode toggle, and shorter capture-notice timing. Owner confirmed 2 seconds visible + 0.25s fade for the notice.
+- Decision: 2026-12-25 — 0.1.3 dark mode defaults to light, puts a small sun/moon icon in the dashboard sidebar footer and a matching icon in the side-panel header, stores one shared theme in `chrome.storage.local` with a synchronous localStorage mirror for no-flash loads, syncs open pages live, and leaves LinkedIn and the capture notice unchanged.
+- Built: 2026-12-25 — Story 6 implemented and verified in version `0.1.3`; see story-complete-screenshots-notice-timing-dark-mode-result.md.

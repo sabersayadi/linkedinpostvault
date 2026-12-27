@@ -1,11 +1,12 @@
 import type { CategoryOverrides, SavedCategory, SavedItem } from './types';
 export type { SavedCategory } from './types';
 
-export const SAVED_CATEGORIES: readonly SavedCategory[] = ['Learning', 'Action/Task', 'Job Opportunity'];
+export const SAVED_CATEGORIES: readonly SavedCategory[] = ['Learning', 'Action/Task', 'Job Opportunity', 'Event'];
 
 const LEARNING_RE = /\b(?:learn(?:ing|ed|ings)?|lessons?|tutorials?|guides?|how[\s-]+to|frameworks?|research|courses?|takeaways|insights?)\b/iu;
 const ACTION_RE = /\b(?:actionable|checklist|next steps?|steps to|try this|implement|follow[\s-]?up|build|create|start here|do this)\b/iu;
 const JOB_RE = /\b(?:we(?:'re| are) hiring|hiring|job openings?|job opportunities|open roles?|role is open|apply now|careers?|recruiting|position available)\b/iu;
+const EVENT_RE = /\b(?:events?|webinars?|conferences?|meetups?|summits?|workshops?|rsvp|register now|live sessions?|speakers?|panel discussions?|networking)\b/iu;
 
 /** Deterministic local rules; category assignment never calls the optional AI provider. */
 export function classifyCategories(item: Pick<SavedItem, 'text' | 'links'>): SavedCategory[] {
@@ -23,6 +24,7 @@ export function classifyCategories(item: Pick<SavedItem, 'text' | 'links'>): Sav
   if (LEARNING_RE.test(content) || /\b(?:guide|learn|course|tutorial|research)\b/iu.test(links)) categories.push('Learning');
   if (ACTION_RE.test(text)) categories.push('Action/Task');
   if (JOB_RE.test(text) || /\b(?:jobs?|careers?|hiring)\b/iu.test(links)) categories.push('Job Opportunity');
+  if (EVENT_RE.test(text) || /\b(?:events?|webinars?|conferences?|meetups?|summits?|workshops?)\b/iu.test(links)) categories.push('Event');
   return categories;
 }
 

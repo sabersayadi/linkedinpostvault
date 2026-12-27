@@ -1,5 +1,5 @@
 ---
-tracker_id: ""
+tracker_id: "ie39GXpI"
 id: 2
 type: story
 title: "Categorize and find saved posts"
@@ -8,11 +8,12 @@ covers: ["REQ-09", "REQ-10", "REQ-11", "REQ-12", "REQ-13"]
 okrs: ["OKR-1"]
 invariants: ["INV-01", "INV-02"]
 context: ["src/lib/types.ts", "src/lib/tags.ts", "src/lib/items.ts", "src/lib/db.ts", "src/dashboard/App.tsx", "src/dashboard/components/Sidebar.tsx", "src/dashboard/components/LibraryView.tsx", "src/dashboard/components/DetailDrawer.tsx"]
-after: [1]
-assignee: ""
+after: ["beKCnFC6"]
 refined: true
 hitl: false
 risk: medium
+remote: "https://trello.com/c/ie39GXpI/4-categorize-and-find-saved-posts"
+tracker_status: review
 ---
 
 # Categorize and find saved posts

@@ -9,6 +9,8 @@ baseline_revision: "NO_VCS"
 
 # Build result — Save a LinkedIn post from its on-post action
 
+> **Later note (2026-12-25):** This file records the earlier Story 1 snapshot. The side-panel save flow mentioned below was subsequently removed; the inline **Save to PostVault** button is now the primary per-post action and also captures a post-scoped screenshot (Story 3). Current test counts are 105 unit tests and 21 E2E steps. Line references and test counts below are historical.
+
 Implemented Story 1 only. The existing side-panel save flow remains available. The inline capture stores post details and direct links in local IndexedDB; it does not enqueue the optional external AI pipeline. Partial captures preserve available values and report missing fields next to the action. Captures with no text, source URL, author, or outbound link are rejected.
 
 ## Verification & AC Proof
