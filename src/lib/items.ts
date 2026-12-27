@@ -197,13 +197,13 @@ export function findDuplicateCapture(
   });
 }
 
-/** Mark an item as having a freshly captured screenshot that is waiting for OCR. */
+/** Mark an item as having a freshly captured full-post screenshot (automatic OCR is skipped on full screenshots). */
 export function attachScreenshot(item: SavedItem, info: ScreenshotInfo): SavedItem {
   const next: SavedItem = {
     ...item,
     hasScreenshot: true,
     screenshot: info,
-    ocr: { status: 'pending', text: '' },
+    ocr: { status: 'skipped', text: '' },
   };
   next.autoTags = autoTagsForItem(next);
   return next;

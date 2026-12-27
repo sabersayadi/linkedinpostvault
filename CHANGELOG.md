@@ -26,6 +26,12 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.12] - 2026-12-28
+
+### Changed
+
+- Stopped running automatic on-device OCR on the full PostVault post screenshot; `attachScreenshot` sets `ocr.status = 'skipped'` and inline captures no longer auto-queue full-screenshot OCR (manual re-run remains available in the drawer).
+
 ## [0.1.11] - 2026-12-28
 
 ### Changed

@@ -259,7 +259,7 @@ describe('editing + tagging', () => {
     expect(unshadowed.dismissedTags).toEqual([]);
   });
 
-  it('attachScreenshot updates the screenshot info and resets OCR to pending', () => {
+  it('attachScreenshot updates the screenshot info and skips automatic OCR on full screenshots', () => {
     const item = makeItem({ text: 'Notes from the workshop.', ocrText: 'Kubernetes rollout checklist' });
     expect(item.ocr.status).toBe('done');
     expect(item.autoTags.find((t) => t.label === 'DevOps')).toMatchObject({ source: 'ocr' });
@@ -267,8 +267,8 @@ describe('editing + tagging', () => {
     const next = attachScreenshot(item, info);
     expect(next.hasScreenshot).toBe(true);
     expect(next.screenshot).toEqual(info);
-    expect(next.ocr).toEqual({ status: 'pending', text: '' });
-    // The old OCR text no longer contributes auto tags while the new screenshot awaits OCR.
+    expect(next.ocr).toEqual({ status: 'skipped', text: '' });
+    // The old OCR text no longer contributes auto tags when a full screenshot is attached.
     expect(next.autoTags.some((t) => t.label === 'DevOps')).toBe(false);
   });
 

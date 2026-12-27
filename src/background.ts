@@ -703,8 +703,7 @@ chrome.runtime.onMessage.addListener((
           }
 
           await saveItemWithScreenshot(savedItem, screenshotRecord);
-          // Inline capture stores locally and runs the on-device screenshot pipeline.
-          if (savedItem.hasScreenshot) enqueueProcessing(savedItem.id);
+          // Automatic OCR does not run on full PostVault post screenshots (only on actual image attachments).
           broadcastChange(savedItem.id);
           return {
             ok: true,

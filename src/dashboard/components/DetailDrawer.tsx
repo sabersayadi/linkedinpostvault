@@ -425,59 +425,6 @@ export function DetailDrawer(props: DetailDrawerProps) {
               </div>
             )}
 
-            {item.hasScreenshot && (
-              <div className="ocr-panel">
-                <div className="panel-head">
-                  <span className="panel-title">
-                    <Icon name="cpu" size={14} /> Text in this screenshot
-                  </span>
-                  {ocrDone && (
-                    <span className="ocr-badges">
-                      {typeof item.ocr.confidence === 'number' && <span className="pill pill-emerald">{item.ocr.confidence}% confidence</span>}
-                      <span className="pill pill-neutral">On-device OCR</span>
-                    </span>
-                  )}
-                </div>
-                {screenshotMissing && (
-                  <p className="panel-empty">The screenshot file is missing from local storage, so its text cannot be read. Attach a replacement image above.</p>
-                )}
-                {ocrBusy && (
-                  <p className="panel-loading">
-                    <span className="spinner" /> Reading the screenshot on this device — tags update when it finishes.
-                  </p>
-                )}
-                {ocrDone && item.ocr.text.trim() && (
-                  <div className="ocr-text">
-                    {item.ocr.text
-                      .split('\n')
-                      .filter((line) => line.trim())
-                      .map((line, index) => (
-                        <p key={index}>{line}</p>
-                      ))}
-                  </div>
-                )}
-                {ocrDone && !item.ocr.text.trim() && <p className="panel-empty">No readable text was found in this screenshot. Auto-tags use the post text instead.</p>}
-                {item.ocr.status === 'error' && (
-                  <div className="panel-error">
-                    <Icon name="alert" size={15} />
-                    <div>
-                      <strong>Couldn’t read this screenshot</strong>
-                      <p>{item.ocr.error || 'On-device OCR failed for this image.'}</p>
-                    </div>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRetry(item)}>
-                      <Icon name="refresh" size={13} /> Retry
-                    </button>
-                  </div>
-                )}
-                {ocrDone && item.ocr.engine && (
-                  <p className="ocr-engine">
-                    {item.ocr.engine}
-                    {item.ocr.processedAt ? ` · ${formatRelativeTime(item.ocr.processedAt).toLowerCase()}` : ''}
-                  </p>
-                )}
-              </div>
-            )}
-
             {isArticle && item.text.trim() && (
               <div className="drawer-article-text">
                 <span className="panel-title">
