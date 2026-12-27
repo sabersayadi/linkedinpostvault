@@ -37,7 +37,7 @@ import {
   logCaptureStepFailure,
   matchLinkedInPermalink,
 } from './linkedin/adapter';
-import { sendSavePostRequest } from './linkedin/save';
+import { attachPostUrlRequest, sendSavePostRequest } from './linkedin/save';
 
 const GLOBAL_FLAG = '__postvaultContentLoaded__';
 
@@ -1242,19 +1242,47 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
             button.textContent = response.alreadySaved ? 'Already saved' : 'Saved';
             showCaptureNotice(response.alreadySaved ? 'already-saved' : 'captured', capturedName);
             const missing = response.missingFields ?? [];
-            let text = '';
-            if (missing.length) {
-              text = `${response.alreadySaved ? 'Already saved' : 'Saved'}; missing: ${missing.join(', ')}.`;
-            } else if (response.alreadySaved) {
-              text = 'Already saved to your local library.';
-            } else {
-              text = 'Saved to your local library.';
-            }
+            const formatStatus = (missingFields: string[]) => {
+              let text = '';
+              if (missingFields.length) {
+                text = `${response.alreadySaved ? 'Already saved' : 'Saved'}; missing: ${missingFields.join(', ')}.`;
+              } else if (response.alreadySaved) {
+                text = 'Already saved to your local library.';
+              } else {
+                text = 'Saved to your local library.';
+              }
+              if (!response.alreadySaved && response.screenshotSaved === false) {
+                text = `${text} Screenshot unavailable.`;
+              }
+              return text;
+            };
             if (!response.alreadySaved && response.screenshotSaved === false) {
               logCaptureStepFailure('screenshot_background');
-              text = `${text} Screenshot unavailable.`;
             }
-            status.textContent = text;
+            status.textContent = formatStatus(missing);
+
+            // Step 4: Post-save URL enrichment (page address → card link → "Copy link to post").
+            // Never blocks or fails the save; attaches the real URL to the same saved record.
+            if (response.id && missing.includes('source URL')) {
+              void (async () => {
+                try {
+                  const resolvedUrl = await resolvePostUrl(card, menuButton);
+                  if (!resolvedUrl) {
+                    logCaptureStepFailure('url_lookup_all_methods_failed');
+                    return;
+                  }
+                  const attachRes = await attachPostUrlRequest(response.id!, resolvedUrl);
+                  if (attachRes.ok) {
+                    const remaining = missing.filter((f) => f !== 'source URL');
+                    status.textContent = formatStatus(remaining);
+                  } else {
+                    logCaptureStepFailure('url_attach_rejected');
+                  }
+                } catch {
+                  logCaptureStepFailure('url_enrichment_error');
+                }
+              })();
+            }
           } catch {
             restoreAction();
             button.disabled = false;

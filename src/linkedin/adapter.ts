@@ -106,7 +106,7 @@ export function findPostCardForMenuButton(menuButton: HTMLButtonElement): Elemen
   return best;
 }
 
-/** Validate a candidate LinkedIn post permalink (decoding path, rejecting /company/.../posts/). */
+/** Validate a candidate LinkedIn post permalink (decoding path, rejecting /company/.../posts/, accepting lnkd.in/p/...). */
 export function matchLinkedInPermalink(raw: string, origin = 'https://www.linkedin.com'): string {
   if (!raw) return '';
   let url: URL;
@@ -115,7 +115,11 @@ export function matchLinkedInPermalink(raw: string, origin = 'https://www.linked
   } catch {
     return '';
   }
-  if (url.protocol !== 'https:' || !/(^|\.)linkedin\.com$/i.test(url.hostname)) return '';
+  if (url.protocol !== 'https:') return '';
+  if (/^lnkd\.in$/i.test(url.hostname) && /^\/p\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) {
+    return `${url.origin}${url.pathname.replace(/\/$/, '')}`;
+  }
+  if (!/(^|\.)linkedin\.com$/i.test(url.hostname)) return '';
   let decodedPath: string;
   try {
     decodedPath = decodeURIComponent(url.pathname);

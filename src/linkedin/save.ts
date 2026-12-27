@@ -62,3 +62,20 @@ export function sendSavePostRequest(partial: PartialPostCapture): Promise<SavePo
     }
   });
 }
+
+/** Attach a post-save resolved LinkedIn URL to an already-saved item. */
+export function attachPostUrlRequest(id: string, url: string): Promise<{ ok?: boolean; url?: string; error?: string }> {
+  return new Promise((resolve, reject) => {
+    try {
+      chrome.runtime.sendMessage({ type: 'ATTACH_POST_URL', id, url }, (response: { ok?: boolean; url?: string; error?: string } | undefined) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message || 'runtime_message_failed'));
+          return;
+        }
+        resolve(response ?? { ok: false, error: 'Empty response from background worker.' });
+      });
+    } catch (error) {
+      reject(error);
+    }
+  });
+}

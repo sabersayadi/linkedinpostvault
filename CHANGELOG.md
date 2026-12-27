@@ -26,6 +26,12 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.10] - 2026-12-28
+
+### Added
+
+- Post-save URL enrichment (`postvault-fix-v2` Step 4): after saving a post immediately, PostVault resolves the real LinkedIn URL in order (page address → card link → "Copy link to post" via the `document_start` clipboard hook, 3s timeout, menu closed) and attaches it to that same saved record via `ATTACH_POST_URL`. Failure or timeout leaves the saved record intact with `missing: source URL` and logs the failing step without post text.
+
 ## [0.1.9] - 2026-12-28
 
 ### Changed

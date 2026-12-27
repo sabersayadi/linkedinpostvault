@@ -548,6 +548,17 @@ export function DetailDrawer(props: DetailDrawerProps) {
               value={draft.url}
               onChange={(event) => update('url', event.target.value)}
             />
+            {itemUrl && (
+              <a
+                className="drawer-source-link"
+                href={itemUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 12, wordBreak: 'break-all' }}
+              >
+                <Icon name="external" size={12} /> {itemUrl}
+              </a>
+            )}
           </section>
 
           {/* Categories ---------------------------------------------------- */}

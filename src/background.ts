@@ -718,6 +718,32 @@ chrome.runtime.onMessage.addListener((
       );
     }
 
+    case 'ATTACH_POST_URL': {
+      const id = message.id;
+      const rawUrl = typeof message.url === 'string' ? message.url.trim() : '';
+      if (!id || !rawUrl) return undefined;
+      return respondAsync(
+        (async () => {
+          const isShortPostLink = /^https:\/\/lnkd\.in\/p\/[A-Za-z0-9_-]+\/?$/i.test(rawUrl);
+          if (!isShortPostLink && (!isLinkedInUrl(rawUrl) || !/\/(feed\/update|posts)\//i.test(rawUrl))) {
+            return { ok: false, error: 'Invalid LinkedIn post URL.' };
+          }
+          const canonical = isShortPostLink ? rawUrl.replace(/\/$/, '') : canonicalizeLinkedInUrl(rawUrl);
+          const postUrn = linkedInActivityUrn(canonical);
+          const updated = await mutateItem(id, (current) => ({
+            ...current,
+            url: canonical,
+            postUrn: postUrn ?? current.postUrn,
+            updatedAt: Date.now(),
+          }));
+          if (!updated) return { ok: false, error: 'Item not found.' };
+          broadcastChange(id);
+          return { ok: true, id, url: canonical };
+        })(),
+        sendResponse,
+      );
+    }
+
     case 'SAVE_SELECTION_FALLBACK': {
       return respondAsync(saveSelectionFallback(message.text, message.pageUrl), sendResponse);
     }

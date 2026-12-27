@@ -48,6 +48,7 @@ describe('LinkedIn adapter isolation (Step 3)', () => {
     expect(matchLinkedInPermalink('https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/')).toBe(
       'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/',
     );
+    expect(matchLinkedInPermalink('https://lnkd.in/p/dGzwQma3')).toBe('https://lnkd.in/p/dGzwQma3');
     expect(matchLinkedInPermalink('https://www.linkedin.com/company/acme/posts/')).toBe('');
     expect(matchLinkedInPermalink('https://www.linkedin.com/feed/')).toBe('');
   });
