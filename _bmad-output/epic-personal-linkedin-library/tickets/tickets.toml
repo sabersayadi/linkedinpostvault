@@ -2,18 +2,18 @@
 id = 1
 type = "story"
 title = "Save a LinkedIn post from its on-post action"
-description = "The owner saves a LinkedIn post from an action attached to that post, with its available text, author, source URL, and outbound links in the local library; its saved records and built inline save control are reused by later capture stories. Missing fields are called out instead of silently appearing complete."
-verify = "In Chrome on a current LinkedIn page, click the action on a post with an outbound link, then confirm the saved text, source URL, and outbound URL are present in the PostVault dashboard after reload."
-covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-05", "REQ-06", "REQ-07", "REQ-08"]
+description = "The owner saves a LinkedIn post from an action attached to that post, with its available text, author, real source URL when available or owner-added, and outbound links in the local library; its saved records and built inline save control are reused by later capture stories. Saving starts immediately without URL lookup, missing fields are called out instead of silently appearing complete, and the postvault-fix-v2 fallback, adapter, enrichment, and real-markup steps complete the story."
+verify = "In Chrome on a current LinkedIn page, click the action on a post with an outbound link, then confirm the saved text, real source URL when available (or missing: source URL plus a drawer field to add it later), and outbound URL are present in the PostVault dashboard after reload; for each postvault-fix-v2 step report automated pass, live pass, or unverified."
+covers = ["REQ-01", "REQ-02", "REQ-03", "REQ-04", "REQ-05", "REQ-06", "REQ-07", "REQ-08", "REQ-22", "REQ-23", "REQ-24", "REQ-25", "REQ-26", "REQ-27", "REQ-28", "REQ-29", "REQ-30", "REQ-31"]
 okrs = ["OKR-1"]
 invariants = ["INV-01", "INV-03"]
-context = ["src/content.ts", "src/manifest.json", "src/lib/types.ts", "src/lib/items.ts", "src/lib/db.ts", "src/background.ts", "src/dashboard/App.tsx"]
+context = ["src/content.ts", "src/manifest.json", "src/lib/types.ts", "src/lib/items.ts", "src/lib/db.ts", "src/background.ts", "src/dashboard/App.tsx", "src/dashboard/components/DetailDrawer.tsx", "src/lib/utils.ts", "tests/e2e.mjs", "tests/unit/items.test.ts", "tests/unit/utils.test.ts"]
 after = []
 hitl = true
 risk = "medium"
 refine = true
 references = ["product — PROJECT_AIM_AND_ARCHITECTURE.md, sections 2 and 4–7", "architecture — src/content.ts", "architecture — src/lib/types.ts", "architecture — src/lib/db.ts"]
-notes = ["The owner performs the real-LinkedIn walkthrough with their own Chrome session."]
+notes = ["The owner performs the real-LinkedIn walkthrough with their own Chrome session.", "Decision: 2026-12-27 — postvault-fix-v2 Steps 1–5 are the ordered blocking fixes for this story; stop after each step for the owner live check and report each item as automated pass, live pass, or unverified.", "Decision: 2026-12-27 — Working rules: list files/functions before coding, do not change the save path for unrelated features, stop and tell the owner if the save path must change, then run existing tests and report what to check on the live page.", "Source conflict: postvault-fix-v2 Step 1's missing-date and no-text-and-no-URL threshold yields to Story 1 REQ-08; no post-date field is added."]
 
 [[entry]]
 id = 2
@@ -52,7 +52,7 @@ refine = true
 id = 3
 type = "story"
 title = "Capture a screenshot of the selected LinkedIn post"
-description = "The same inline per-post save button also attaches a screenshot crop of that post's visible bounds when capture is available. If screenshot capture fails, the saved text, author, source link, and outbound links remain usable."
+description = "The same inline per-post save button also attaches a screenshot crop of that post's visible bounds when capture is available. If screenshot capture fails, the saved text, author, source link when available, and outbound links remain usable."
 verify = "In Chrome, click the inline Save to PostVault button on one of two visible LinkedIn posts and confirm the saved item shows a crop of that post only; force screenshot failure and confirm the structured item still saves."
 covers = ["REQ-14", "REQ-15", "REQ-16"]
 invariants = ["INV-01", "INV-03"]

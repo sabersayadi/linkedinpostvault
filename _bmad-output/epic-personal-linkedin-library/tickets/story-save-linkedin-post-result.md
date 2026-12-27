@@ -45,7 +45,23 @@ Implemented Story 1 only. The existing side-panel save flow remains available. T
 
 Selected level: medium. The parent completed an independent integrated review. It found and fixed the screenshot-backup consistency issue in Story 2; it also recorded a separate task due-date stat mismatch outside this first-version scope. There is no pre-change VCS diff because the repository has no initial commit (`baseline_revision: NO_VCS`).
 
+## Later verification — version `0.1.6` / `postvault-fix-v2` Step 1 (2026-12-27)
+
+> This section updates the Story 1 receipt for the v2 work. The earlier snapshot above remains historical.
+
+| ID | Result | Evidence / status |
+| --- | --- | --- |
+| REQ-03, REQ-07 | Automated pass | Save-first capture and `missing: source URL` feedback verified by E2E; source URL is never constructed. |
+| REQ-22 | Automated pass; **live pass** | Click saves immediately with URL lookup disabled; E2E asserts `Saved; missing: source URL.` and stored empty URL. Owner confirmed live on LinkedIn with build `0.1.6`. |
+| REQ-23 | Automated pass | Drawer `#drawer-url` edits and persists a valid http(s) source URL; invalid input is rejected; unit tests cover normalization. |
+| REQ-24 | Automated pass | Unit tests prove two URL-less posts with different author/text do not collide; same author + text matches. |
+| REQ-25, REQ-26 | Automated pass; live check unverified | Build `0.1.7` adds `Save selection to PostVault` right-click menu (`contextMenus` permission) and `eligibleFallbackPageUrl` (`/posts/` and `/feed/update/` only); unit + E2E pass. Live check on real LinkedIn feed is pending. |
+| REQ-27, REQ-28 | Unverified / not built | LinkedIn adapter isolation and failure-step logging are `postvault-fix-v2` Step 3. |
+| REQ-29, REQ-30 | Unverified / not built | Post-save URL enrichment and failure/timeout behavior are `postvault-fix-v2` Step 4. |
+| REQ-31 | Unverified / not built | Sanitized real-markup fixtures are `postvault-fix-v2` Step 5 and require owner-provided HTML. |
+
 ## NOT VERIFIED
 
 - Authenticated, live LinkedIn DOM behavior and the owner-run Chrome walkthrough (OKR-1).
+- `postvault-fix-v2` Step 1 live check: saving a real feed post with URL lookup disabled; Steps 2–5 are not built.
 - LinkedIn's current expanded-post UI variants beyond the representative visible-text fixture.

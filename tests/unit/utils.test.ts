@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS } from '../../src/lib/types';
 import {
   canonicalizeLinkedInUrl,
   dataUrlToBlob,
+  eligibleFallbackPageUrl,
   formatDateTime,
   formatDueDate,
   formatRelativeTime,
@@ -14,6 +15,7 @@ import {
   linkedInActivityUrn,
   linkedInPostUrlForUrn,
   nextMondayMorning,
+  normalizeManualSourceUrl,
   resolveLinkedInRedirectUrl,
   sourceUrlForItem,
   toDateInput,
@@ -58,13 +60,19 @@ describe('linkedin url helpers', () => {
     expect(linkedInActivityUrn(null)).toBeUndefined();
   });
 
-  it('derives activity urns from live /posts/ permalinks', () => {
+  it('derives activity urns from live /posts/ permalinks and URL-encoded URNs', () => {
     expect(
       linkedInActivityUrn('https://www.linkedin.com/posts/maya-chen_pricing-lessons-activity-7123456789012345678-AbCd/?utm_source=share'),
     ).toBe('urn:li:activity:7123456789012345678');
     expect(
+      linkedInActivityUrn('https://www.linkedin.com/posts/dimeet_the-british-business-bank-has-made-its-share-7541485172614062081-BjiY/?utm_source=social_share_send'),
+    ).toBe('urn:li:share:7541485172614062081');
+    expect(
       linkedInActivityUrn('https://www.linkedin.com/posts/maya-chen_slug-ugcPost-7123456789012345679-xyz'),
     ).toBe('urn:li:ugcPost:7123456789012345679');
+    expect(linkedInActivityUrn('https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A7541485172614062082/')).toBe(
+      'urn:li:activity:7541485172614062082',
+    );
     expect(linkedInActivityUrn('https://www.linkedin.com/posts/maya-chen_short-activity-7123-abc')).toBeUndefined();
     expect(linkedInActivityUrn('https://example.com/activity-7123456789012345678')).toBeUndefined();
   });
@@ -167,6 +175,45 @@ describe('ai settings helpers', () => {
     expect(isValidAiConfig({ ...base, aiApiKey: '  ' })).toBe(false);
     expect(isValidAiConfig({ ...base, aiModel: '' })).toBe(false);
     expect(isValidAiConfig({ ...base, aiBaseUrl: 'nonsense' })).toBe(false);
+  });
+});
+
+describe('normalizeManualSourceUrl', () => {
+  it('accepts and canonicalizes http(s) URLs', () => {
+    expect(normalizeManualSourceUrl('https://www.linkedin.com/posts/author_slug-activity-7410000000000000001-XyZ')).toBe(
+      'https://www.linkedin.com/posts/author_slug-activity-7410000000000000001-XyZ/',
+    );
+    expect(normalizeManualSourceUrl('https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/?utm_source=share')).toBe(
+      'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/',
+    );
+    expect(normalizeManualSourceUrl('  https://example.org/article  ')).toBe('https://example.org/article');
+  });
+
+  it('rejects empty, invalid and non-http(s) values', () => {
+    expect(normalizeManualSourceUrl('')).toBe('');
+    expect(normalizeManualSourceUrl('   ')).toBe('');
+    expect(normalizeManualSourceUrl('not a url')).toBe('');
+    expect(normalizeManualSourceUrl('javascript:alert(1)')).toBe('');
+    expect(normalizeManualSourceUrl('ftp://example.org/file')).toBe('');
+  });
+});
+
+describe('eligibleFallbackPageUrl', () => {
+  it('records page address only on LinkedIn /posts/ or /feed/update/ pages', () => {
+    expect(eligibleFallbackPageUrl('https://www.linkedin.com/posts/maya_local-first-activity-7410000000000000001-AbCd?utm_source=share')).toBe(
+      'https://www.linkedin.com/posts/maya_local-first-activity-7410000000000000001-AbCd/',
+    );
+    expect(eligibleFallbackPageUrl('https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/?rcm=foo')).toBe(
+      'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/',
+    );
+  });
+
+  it('returns empty string for feed, profile, non-LinkedIn or invalid URLs', () => {
+    expect(eligibleFallbackPageUrl('https://www.linkedin.com/feed/')).toBe('');
+    expect(eligibleFallbackPageUrl('https://www.linkedin.com/in/maya-chen/')).toBe('');
+    expect(eligibleFallbackPageUrl('https://example.com/posts/123')).toBe('');
+    expect(eligibleFallbackPageUrl('')).toBe('');
+    expect(eligibleFallbackPageUrl(undefined)).toBe('');
   });
 });
 

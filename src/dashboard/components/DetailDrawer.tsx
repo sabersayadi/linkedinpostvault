@@ -13,7 +13,9 @@ import {
   fromDateInput,
   fromDatetimeLocal,
   initials,
+  linkedInActivityUrn,
   nextMondayMorning,
+  normalizeManualSourceUrl,
   sourceUrlForItem,
   toDateInput,
   toDatetimeLocal,
@@ -41,6 +43,7 @@ interface DetailDrawerProps {
 interface Draft {
   note: string;
   comment: string;
+  url: string;
   taskTitle: string;
   taskDue: string;
   reminderAt: string;
@@ -50,6 +53,7 @@ function makeDraft(item: SavedItem): Draft {
   return {
     note: item.note,
     comment: item.comment,
+    url: item.url ?? '',
     taskTitle: item.task?.title ?? '',
     taskDue: toDateInput(item.task?.dueAt),
     reminderAt: toDatetimeLocal(item.reminderAt),
@@ -72,6 +76,7 @@ function draftDiffers(draft: Draft, item: SavedItem): boolean {
   return (
     draft.note.trim() !== item.note.trim() ||
     draft.comment.trim() !== item.comment.trim() ||
+    draft.url.trim() !== (item.url ?? '').trim() ||
     (nextTask?.title ?? null) !== (item.task?.title ?? null) ||
     (nextTask?.dueAt ?? null) !== (item.task?.dueAt ?? null) ||
     (fromDatetimeLocal(draft.reminderAt) ?? null) !== (item.reminderAt ?? null)
@@ -122,10 +127,18 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const commitDraft = useCallback(
     async (silent: boolean): Promise<void> => {
       const nextTask = buildTask(item, draft);
+      const rawUrl = draft.url.trim();
+      const nextUrl = normalizeManualSourceUrl(rawUrl);
+      if (rawUrl && !nextUrl) {
+        onToast('Enter a valid http(s) source URL.', 'error');
+        return;
+      }
+      const urlChanged = nextUrl !== (item.url ?? '').trim();
       let updated = applyItemEdits(item, {
         note: draft.note.trim(),
         comment: draft.comment.trim(),
         task: nextTask,
+        ...(urlChanged ? { url: nextUrl, postUrn: nextUrl ? (linkedInActivityUrn(nextUrl) ?? undefined) : undefined } : {}),
       });
       const nextReminder = fromDatetimeLocal(draft.reminderAt);
       if ((nextReminder ?? null) !== (item.reminderAt ?? null)) {
@@ -134,6 +147,8 @@ export function DetailDrawer(props: DetailDrawerProps) {
       if (
         updated.note === item.note &&
         updated.comment === item.comment &&
+        (updated.url ?? '') === (item.url ?? '') &&
+        (updated.postUrn ?? undefined) === (item.postUrn ?? undefined) &&
         (updated.task?.title ?? null) === (item.task?.title ?? null) &&
         (updated.task?.dueAt ?? null) === (item.task?.dueAt ?? null) &&
         (updated.reminderAt ?? null) === (item.reminderAt ?? null)
@@ -520,6 +535,18 @@ export function DetailDrawer(props: DetailDrawerProps) {
               placeholder="A reply, insight or angle to remember…"
               value={draft.comment}
               onChange={(event) => update('comment', event.target.value)}
+            />
+            <label className="field-label drawer-label-gap" htmlFor="drawer-url">
+              <Icon name="link" size={13} /> Source URL
+            </label>
+            <input
+              id="drawer-url"
+              className="input"
+              type="url"
+              inputMode="url"
+              placeholder="https://www.linkedin.com/posts/…"
+              value={draft.url}
+              onChange={(event) => update('url', event.target.value)}
             />
           </section>
 

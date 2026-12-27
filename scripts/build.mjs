@@ -74,7 +74,13 @@ async function main() {
     format: 'esm',
   });
 
-  // Content script and offscreen OCR document (classic scripts).
+  // Content scripts and offscreen OCR document (classic scripts).
+  await build({
+    ...shared,
+    entryPoints: [path.join(root, 'src/clipboard-hook.ts')],
+    outfile: path.join(dist, 'clipboard-hook.js'),
+    format: 'iife',
+  });
   await build({
     ...shared,
     entryPoints: [path.join(root, 'src/content.ts')],

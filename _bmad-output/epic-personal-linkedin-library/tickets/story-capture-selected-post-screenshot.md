@@ -21,7 +21,7 @@ tracker_status: review
 
 ## Description
 
-The existing inline per-post save action also attaches a screenshot crop of that post's visible bounds when capture is available. If screenshot capture fails, the saved text, author, source link, and outbound links remain usable.
+The existing inline per-post save action also attaches a screenshot crop of that post's visible bounds when capture is available. If screenshot capture fails, the saved text, author, source link when available, and outbound links remain usable.
 
 ## Requirements
 
@@ -41,7 +41,7 @@ The existing inline per-post save action also attaches a screenshot crop of that
 | --- | --- | --- | --- |
 | REQ-14 | Two distinct posts are visible; owner clicks the inline save button on the second | Screenshot crop shows the second post's visible bounds only | E2E fixture with distinguishable post regions and a crop assertion |
 | REQ-15 | Screenshot capture succeeds | Screenshot is stored under the saved item's ID and appears in its dashboard detail view after reload | IndexedDB integration and dashboard check |
-| REQ-16 | Visible-tab capture or crop fails | Text, author, source URL, outbound links, and categories remain saved; status reports screenshot unavailable | Capture-failure E2E case |
+| REQ-16 | Visible-tab capture or crop fails | Text, author, source URL when available, outbound links, and categories remain saved; status reports screenshot unavailable | Capture-failure E2E case |
 
 Verify: In Chrome on a current LinkedIn feed, click the inline per-post save button on one post, then confirm its text and links remain in the dashboard and the attached screenshot shows that post rather than the whole page. If image capture is unavailable, confirm the record still saves and reports the missing screenshot.
 

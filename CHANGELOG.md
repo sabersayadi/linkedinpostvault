@@ -26,6 +26,47 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.7] - 2026-12-27
+
+### Added
+
+- Right-click fallback save (`postvault-fix-v2` Step 2): selecting text on any
+  LinkedIn page and clicking **Save selection to PostVault** saves the selected
+  text without relying on any LinkedIn selector. The page address is recorded as
+  source URL only on `/posts/` or `/feed/update/` pages and left empty on feed
+  or other pages. Declares the `contextMenus` permission in `src/manifest.json`.
+
+## [0.1.6] - 2026-12-27
+
+### Changed
+
+- LinkedIn saving now captures and saves the post immediately on click
+  (`postvault-fix-v2` Step 1). URL lookup is disabled until it is restored as
+  a post-save enrichment in Step 4; a post saved without a URL reports
+  `missing: source URL` and never stores a constructed URL.
+- The dashboard drawer now has an editable **Source URL** field so the owner
+  can add a missing URL later. Input must be a valid http(s) URL; a LinkedIn
+  post URL also derives the activity URN used for duplicate detection and the
+  original-post link.
+- Duplicate detection for posts without a URL only matches when both author
+  and post text match, so two different URL-less posts save separately.
+
+## [0.1.5] - 2026-12-27
+
+### Fixed
+
+- Saving a post no longer fails when its LinkedIn permalink cannot be resolved:
+  the source URL is optional metadata for later review, so the post text,
+  author, outbound links and screenshot are still saved and `source URL` is
+  reported as missing (Story 1 REQ-07) instead of discarding the capture.
+- The clipboard hook now also captures `navigator.clipboard.write` and legacy
+  `copy` events used by LinkedIn's "Copy link to post" menu action, and inline
+  save errors are caught so the Save button cannot remain stuck on "Saving…".
+- The inline save button anchors on the LinkedIn post control menu button and
+  resolves the permalink via page address → card link → "Copy link to post" on
+  both feed cards and direct `/posts/...` pages. If no real URL is found the
+  post is still saved without a fabricated URL.
+
 ## [0.1.4] - 2026-12-27
 
 ### Added

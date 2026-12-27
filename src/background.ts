@@ -11,14 +11,64 @@
 import type { OcrResponse } from './offscreen';
 import { enrichWithAi } from './lib/ai';
 import { getAllItems, getItem, getScreenshot, mutateItem, saveItemWithScreenshot } from './lib/db';
-import { attachScreenshot, createItem, missingPostCaptureFields, POST_CAPTURE_FIELDS } from './lib/items';
+import { attachScreenshot, createItem, findDuplicateCapture, missingPostCaptureFields, POST_CAPTURE_FIELDS } from './lib/items';
 import { getSettings, isValidAiConfig } from './lib/settings';
 import { autoTagsForItem } from './lib/tags';
 import type { SavedItem, ScreenshotInfo } from './lib/types';
-import { canonicalizeLinkedInUrl, isLinkedInUrl, linkedInActivityUrn, linkedInPostUrlForUrn, truncate } from './lib/utils';
+import { canonicalizeLinkedInUrl, eligibleFallbackPageUrl, isLinkedInUrl, linkedInActivityUrn, linkedInPostUrlForUrn, truncate } from './lib/utils';
 
 const ALARM_PREFIX = 'postvault.reminder.';
 const NOTIFICATION_PREFIX = 'postvault.reminder.';
+const CONTEXT_MENU_SAVE_SELECTION_ID = 'postvault.save-selection';
+
+function configureContextMenus(): void {
+  try {
+    chrome.contextMenus?.removeAll(() => {
+      chrome.contextMenus?.create(
+        {
+          id: CONTEXT_MENU_SAVE_SELECTION_ID,
+          title: 'Save selection to PostVault',
+          contexts: ['selection'],
+          documentUrlPatterns: ['https://*.linkedin.com/*'],
+        },
+        () => {
+          void chrome.runtime.lastError;
+        },
+      );
+    });
+  } catch {
+    // contextMenus API unavailable in some test environments.
+  }
+}
+
+async function saveSelectionFallback(
+  rawText: unknown,
+  rawPageUrl: unknown,
+): Promise<{ ok: boolean; id?: string; alreadySaved?: boolean; missingFields?: string[]; error?: string }> {
+  const text = typeof rawText === 'string' ? rawText.trim().slice(0, 20_000) : '';
+  const sourceUrl = eligibleFallbackPageUrl(typeof rawPageUrl === 'string' ? rawPageUrl : undefined);
+  const postUrn = linkedInActivityUrn(sourceUrl);
+  if (!text && !sourceUrl) {
+    return { ok: false, error: 'No selected text or eligible post URL was available. Nothing was saved.' };
+  }
+  const savedItem = createItem({
+    url: sourceUrl,
+    postUrn,
+    text,
+  });
+  const missingFields = missingPostCaptureFields({ text, url: sourceUrl, authorName: '', links: savedItem.links });
+  const existingItems = await getAllItems();
+  const duplicate = findDuplicateCapture(existingItems, {
+    sourceUrl,
+    postUrn,
+    authorName: '',
+    text: savedItem.text,
+  });
+  if (duplicate) return { ok: true, alreadySaved: true, id: duplicate.id, missingFields };
+  await saveItemWithScreenshot(savedItem, null);
+  broadcastChange(savedItem.id);
+  return { ok: true, id: savedItem.id, missingFields };
+}
 
 // ---------------------------------------------------------------------------
 // Service worker wiring
@@ -37,6 +87,14 @@ function configureSidePanel(): void {
 }
 
 configureSidePanel();
+configureContextMenus();
+
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== CONTEXT_MENU_SAVE_SELECTION_ID) return;
+  void saveSelectionFallback(info.selectionText ?? '', info.pageUrl ?? tab?.url).catch((error) =>
+    console.error('[PostVault] selection fallback save failed', error),
+  );
+});
 
 chrome.action.onClicked.addListener((tab) => {
   // Must be invoked before any await so Chrome still sees the user gesture.
@@ -46,6 +104,7 @@ chrome.action.onClicked.addListener((tab) => {
 
 chrome.runtime.onInstalled.addListener((details) => {
   configureSidePanel();
+  configureContextMenus();
   void rescheduleAllReminders().catch((error) => console.error('[PostVault] reschedule failed', error));
   if (details.reason === 'install') {
     chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html?welcome=1') }).catch(() => undefined);
@@ -54,6 +113,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 chrome.runtime.onStartup.addListener(() => {
   configureSidePanel();
+  configureContextMenus();
   void rescheduleAllReminders().catch((error) => console.error('[PostVault] reschedule failed', error));
   void recoverPendingWork().catch((error) => console.error('[PostVault] recovery failed', error));
 });
@@ -383,24 +443,6 @@ function respondAsync(promise: Promise<unknown>, sendResponse: (response?: unkno
   return true;
 }
 
-function normalizeCaptureValue(value: string): string {
-  return value.toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
-function findDuplicateCapture(
-  items: SavedItem[],
-  target: { sourceUrl: string; postUrn?: string; authorName: string; text: string },
-): SavedItem | undefined {
-  const author = normalizeCaptureValue(target.authorName);
-  const text = normalizeCaptureValue(target.text);
-  return items.find((item) => {
-    if (target.sourceUrl && item.url === target.sourceUrl) return true;
-    if (target.postUrn && item.postUrn === target.postUrn) return true;
-    if (!author || !text) return false;
-    return normalizeCaptureValue(item.author?.name ?? '') === author && normalizeCaptureValue(item.text ?? '') === text;
-  });
-}
-
 interface CaptureMessageRect {
   top: number;
   left: number;
@@ -525,6 +567,8 @@ chrome.runtime.onMessage.addListener((
         target?: string;
         id?: string;
         url?: string;
+        text?: unknown;
+        pageUrl?: unknown;
         reprocess?: boolean;
         post?: {
           postUrn?: unknown;
@@ -578,11 +622,13 @@ chrome.runtime.onMessage.addListener((
           const postUrn =
             linkedInActivityUrn(typeof captured.postUrn === 'string' ? captured.postUrn : undefined) ??
             linkedInActivityUrn(candidateUrl);
-          let sourceUrl =
+          // The source URL is optional metadata for later review: if the page did
+          // not expose a real permalink, keep the captured post and report the
+          // missing field (REQ-07) instead of discarding the whole capture.
+          const sourceUrl =
             isLinkedInUrl(candidateUrl) && /\/(feed\/update|posts)\//i.test(candidateUrl)
               ? canonicalizeLinkedInUrl(candidateUrl)
               : '';
-          if (!sourceUrl) sourceUrl = linkedInPostUrlForUrn(postUrn);
           const authorName = typeof captured.authorName === 'string' ? captured.authorName.trim().slice(0, 120) : '';
           const authorHeadline = typeof captured.authorHeadline === 'string' ? captured.authorHeadline.trim().slice(0, 160) : '';
           const authorProfileUrl = typeof captured.authorProfileUrl === 'string' && isLinkedInUrl(captured.authorProfileUrl) ? captured.authorProfileUrl : undefined;
@@ -670,6 +716,10 @@ chrome.runtime.onMessage.addListener((
         })(),
         sendResponse,
       );
+    }
+
+    case 'SAVE_SELECTION_FALLBACK': {
+      return respondAsync(saveSelectionFallback(message.text, message.pageUrl), sendResponse);
     }
 
     case 'ITEM_CREATED': {

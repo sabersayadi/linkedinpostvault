@@ -230,6 +230,24 @@ export function canonicalizeLinkedInUrl(raw: string): string {
   }
 }
 
+/**
+ * Validate a source URL typed by the owner in the dashboard. Returns a
+ * canonicalized http(s) URL, or '' when the value is empty or not a valid URL.
+ * The owner supplies this value; the extension never guesses or constructs it.
+ */
+export function normalizeManualSourceUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return '';
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+  return canonicalizeLinkedInUrl(url.href);
+}
+
 export function isLinkedInUrl(raw: string | undefined): boolean {
   if (!raw) return false;
   try {
@@ -240,11 +258,36 @@ export function isLinkedInUrl(raw: string | undefined): boolean {
   }
 }
 
+/**
+ * Fallback right-click save URL eligibility (`postvault-fix-v2` Step 2):
+ * record the page address as source URL only on a LinkedIn `/posts/` or
+ * `/feed/update/` page, stripping query/hash; return '' on all other pages.
+ */
+export function eligibleFallbackPageUrl(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return '';
+  }
+  if (!/(^|\.)linkedin\.com$/i.test(url.hostname)) return '';
+  if (!/^\/(?:posts|feed\/update)\//i.test(url.pathname)) return '';
+  return canonicalizeLinkedInUrl(`${url.origin}${url.pathname}`);
+}
+
 export function linkedInActivityUrn(raw: string | undefined | null): string | undefined {
   if (!raw) return undefined;
   const match = raw.match(/urn:li:(?:activity|share|ugcPost):\d+/);
   if (match) return match[0];
-  // Live LinkedIn permalinks look like /posts/<author>_<slug>-activity-<digits>-<suffix>/.
+  // LinkedIn tracking/href attributes often URL-encode colons (urn%3Ali%3Aactivity%3A...).
+  const encoded = raw.match(/urn%3Ali%3A(activity|share|ugcPost)%3A(\d+)/i);
+  if (encoded) {
+    const kind = encoded[1].toLowerCase() === 'ugcpost' ? 'ugcPost' : encoded[1].toLowerCase();
+    return `urn:li:${kind}:${encoded[2]}`;
+  }
+  // Live LinkedIn permalinks look like /posts/<author>_<slug>-activity-<digits>-<suffix>/ (or -share- / -ugcPost-).
   const postUrl = raw.match(/-(activity|share|ugcPost)-(\d{6,})(?=[/?#-]|$)/i);
   if (!postUrl) return undefined;
   const kind = postUrl[1].toLowerCase() === 'ugcpost' ? 'ugcPost' : postUrl[1].toLowerCase();

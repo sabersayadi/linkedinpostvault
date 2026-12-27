@@ -56,16 +56,24 @@ async function findChrome() {
   } catch {
     // ignore
   }
-  const cacheRoot = path.join(os.homedir(), '.cache', 'ms-playwright');
-  try {
-    const entries = await readdir(cacheRoot);
-    for (const entry of entries.filter((name) => name.startsWith('chromium-')).sort().reverse()) {
-      candidates.push(path.join(cacheRoot, entry, 'chrome-linux64', 'chrome'));
-      candidates.push(path.join(cacheRoot, entry, 'chrome-linux', 'chrome'));
+  const cacheRoots = [
+    path.join(os.homedir(), '.cache', 'ms-playwright'),
+    path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright'),
+  ];
+  for (const cacheRoot of cacheRoots) {
+    try {
+      const entries = await readdir(cacheRoot);
+      for (const entry of entries.filter((name) => name.startsWith('chromium-')).sort().reverse()) {
+        candidates.push(path.join(cacheRoot, entry, 'chrome-linux64', 'chrome'));
+        candidates.push(path.join(cacheRoot, entry, 'chrome-linux', 'chrome'));
+        candidates.push(path.join(cacheRoot, entry, 'chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'));
+        candidates.push(path.join(cacheRoot, entry, 'chrome-mac', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing'));
+      }
+    } catch {
+      // ignore
     }
-  } catch {
-    // ignore
   }
+  candidates.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
   for (const candidate of candidates) {
     try {
       await access(candidate, fsConstants.X_OK);
@@ -221,7 +229,7 @@ function linkedInFeedHtml() {
           <span class="update-components-actor__name">Maya Chen</span>
           <span class="update-components-actor__description">Head of Product at Northstar Labs</span>
         </a>
-        <button type="button" class="post-menu" aria-label="Open control menu for post by Maya Chen">…</button>
+        <button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000001/" aria-label="Open control menu for post by Maya Chen">…</button>
       </div>
     </div>
     <div data-testid="expandable-text-box" class="update-components-text">Pricing experiments taught us more about activation than any roadmap review. We tested three packaging tiers with new teams and learned that the value metric matters more than the price point. A lesson for next steps: try this checklist. <a href="https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fguides.example.org%2Fpricing-playbook%3Fref%3Dli&amp;urlhash=abc">Read the pricing playbook</a> and <a href="https://tools.example.net/library?ref=post">open the toolkit</a>. #SaaS #Pricing</div>
@@ -246,7 +254,7 @@ function linkedInFeedHtml() {
           <span class="update-components-actor__name">Daniel Okafor</span>
           <span class="update-components-actor__description">Engineering lead, platform teams</span>
         </a>
-        <button type="button" class="post-menu" aria-label="Open control menu for post by Daniel Okafor">…</button>
+        <button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/" aria-label="Open control menu for post by Daniel Okafor">…</button>
       </div>
     </div>
     <div data-testid="expandable-text-box" class="update-components-text">We cut p95 latency by 40% by moving image resizing to an edge worker. The thumbnail pipeline is finally boring to operate. #PlatformEngineering</div>
@@ -258,6 +266,34 @@ function linkedInFeedHtml() {
     </div>
   </div>
 </main>
+<script>
+document.addEventListener('click', (e) => {
+  const btn = e.target && e.target.closest && e.target.closest('button.post-menu[data-copy-url]');
+  if (!btn) return;
+  const existing = document.getElementById('mock-post-menu');
+  if (existing) existing.remove();
+  const menu = document.createElement('div');
+  menu.id = 'mock-post-menu';
+  menu.setAttribute('role', 'menu');
+  menu.style.cssText = 'position:fixed;top:60px;right:20px;background:#fff;border:1px solid #ccc;padding:4px;z-index:9999;';
+  const item = document.createElement('button');
+  item.type = 'button';
+  item.setAttribute('role', 'menuitem');
+  item.textContent = 'Copy link to post';
+  item.addEventListener('click', () => {
+    const url = btn.getAttribute('data-copy-url');
+    if (url && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).catch(() => {});
+    }
+    menu.remove();
+  });
+  menu.appendChild(item);
+  document.body.appendChild(menu);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.getElementById('mock-post-menu')?.remove();
+});
+</script>
 </body>
 </html>`;
 }
@@ -573,10 +609,10 @@ async function main() {
       await step('Inline Save to PostVault captures post text, resolved links and a cropped screenshot', async () => {
         await linkedinPage.bringToFront();
         const mayaCard = await clickInlineSave('Maya Chen');
-        await pollUntil(async () => (await inlineStatus(mayaCard)).includes('Saved to your local library.'), 'inline save reports success', { timeout: 15_000 });
+        await pollUntil(async () => (await inlineStatus(mayaCard)).includes('Saved; missing: source URL.'), 'inline save reports success with only the source URL missing', { timeout: 15_000 });
         const statusText = await inlineStatus(mayaCard);
         assert(!/Screenshot unavailable/i.test(statusText), `inline save did not report a missing screenshot (${statusText})`);
-        assert(!/missing:/i.test(statusText), `complete inline capture did not report missing fields (${statusText})`);
+        assert(!/post text|author|outbound links/i.test(statusText), `Step 1 save keeps text, author and links (${statusText})`);
 
         const saved = await pollUntil(
           async () => {
@@ -591,8 +627,8 @@ async function main() {
         assertEqual(item.author.headline, 'Head of Product at Northstar Labs', 'author headline');
         assertEqual(item.author.profileUrl, 'https://www.linkedin.com/in/maya-chen/', 'author profile URL');
         assertEqual(item.kind, 'post', 'kind');
-        assertEqual(item.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000001/', 'canonical post URL');
-        assertEqual(item.postUrn, 'urn:li:activity:7410000000000000001', 'post URN');
+        assertEqual(item.url, '', 'Step 1 does not resolve or fabricate a source URL before saving');
+        assertEqual(item.postUrn ?? '', '', 'Step 1 saves without a post URN');
         assert(item.text.includes('Pricing experiments taught us more about activation'), 'full post text captured');
         assert(item.text.includes('A lesson for next steps'), 'post text keeps the complete ending');
         assert(!item.text.includes('COMMENT TEXT'), 'post text excludes nested comments');
@@ -655,8 +691,9 @@ async function main() {
                 <span class="update-components-actor__name">Maya Chen</span>
                 <span class="update-components-actor__description">Head of Product at Northstar Labs</span>
               </a>
+              <button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000001/" aria-label="Open control menu for post by Maya Chen">…</button>
             </div>
-            <div class="update-components-text">Pricing experiments taught us more about activation than any roadmap review. <a href="https://guides.example.org/pricing-playbook?ref=li">Read the guide</a></div>`;
+            <div data-testid="expandable-text-box" class="update-components-text">Pricing experiments taught us more about activation than any roadmap review. We tested three packaging tiers with new teams and learned that the value metric matters more than the price point. A lesson for next steps: try this checklist. <a href="https://www.linkedin.com/safety/go/?url=https%3A%2F%2Fguides.example.org%2Fpricing-playbook%3Fref%3Dli&amp;urlhash=abc">Read the pricing playbook</a> and <a href="https://tools.example.net/library?ref=post">open the toolkit</a>. #SaaS #Pricing</div>`;
           document.querySelector('main')?.append(duplicate);
         });
         const duplicateCard = linkedinPage.locator('#duplicate-maya');
@@ -826,14 +863,14 @@ async function main() {
         try {
           await pollUntil(async () => {
             lastDanielStatus = await inlineStatus(danielCard);
-            return lastDanielStatus.includes('Saved; missing: outbound links.');
-          }, 'Daniel inline save reports success with its one missing field', { timeout: 15_000 });
+            return lastDanielStatus.includes('Saved; missing: source URL, outbound links.');
+          }, 'Daniel inline save reports success with its missing fields', { timeout: 15_000 });
         } catch (error) {
           throw new Error(`${error.message} (last status: ${JSON.stringify(lastDanielStatus)})`);
         }
         const danielStatus = await inlineStatus(danielCard);
         assert(!/Screenshot unavailable/i.test(danielStatus), `Daniel inline save captured a screenshot (${danielStatus})`);
-        assert(!/post text|author|source URL/i.test(danielStatus), `Daniel capture keeps text, author and source URL (${danielStatus})`);
+        assert(!/post text|author/i.test(danielStatus), `Daniel capture keeps text and author (${danielStatus})`);
 
         const dbWithDaniel = await pollUntil(
           async () => {
@@ -848,7 +885,7 @@ async function main() {
         const daniel = dbWithDaniel.items.find((item) => item.author.name === 'Daniel Okafor');
         assert(daniel, 'Daniel item stored');
         assert(daniel.text.includes('We cut p95 latency by 40%'), 'Daniel post text captured');
-        assertEqual(daniel.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/', 'Daniel canonical post URL');
+        assertEqual(daniel.url, '', 'Step 1 saves Daniel without resolving a source URL');
         assertEqual(daniel.manualTags.length, 0, 'inline save has no manual tags');
         assertEqual(dbWithDaniel.shots.length, 2, 'two screenshot blobs stored');
         globalThis.__danielId = daniel.id;
@@ -1207,6 +1244,7 @@ async function main() {
                 <span class="update-components-actor__name">Inline Capture Author</span>
                 <span class="update-components-actor__description">Research lead</span>
               </a>
+              <button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000003/" aria-label="Open control menu for post by Inline Capture Author">…</button>
             </div>
             <div class="update-components-text">A complete post with its expanded details. <a href="https://guides.example.org/postvault">Read the guide</a> and <a href="https://tools.example.net/library?ref=post">open the toolkit</a>.</div>`;
           document.querySelector('main')?.append(post);
@@ -1215,16 +1253,16 @@ async function main() {
         await pollUntil(() => fullPost.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))), 'inline action appears on a dynamically added post');
         await fullPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
         await pollUntil(
-          () => fullPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Saved to your local library.')),
-          'inline capture reports complete save',
+          () => fullPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Saved; missing: source URL.')),
+          'inline capture reports success with the source URL missing',
         );
         await pollUntil(async () => (await readDb(dashboard)).items.length === 3, 'inline post is persisted locally');
         let db = await readDb(dashboard);
-        const inlineItem = db.items.find((item) => item.postUrn === 'urn:li:activity:7410000000000000003');
+        const inlineItem = db.items.find((item) => item.author.name === 'Inline Capture Author' && item.text.includes('expanded details'));
         assert(inlineItem, 'inline post record exists');
         assertEqual(inlineItem.author.name, 'Inline Capture Author', 'inline capture stores available author');
         assert(inlineItem.text.includes('expanded details'), 'inline capture stores post text');
-        assertEqual(inlineItem.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000003/', 'inline capture stores source permalink');
+        assertEqual(inlineItem.url, '', 'inline capture does not fabricate a source URL');
         assertEqual(JSON.stringify(inlineItem.links), JSON.stringify(['https://guides.example.org/postvault', 'https://tools.example.net/library?ref=post']), 'direct links persist while non-post links are excluded');
         await dashboard.waitForFunction(() => document.querySelectorAll('.card').length === 3);
         await dashboard.locator('.card', { hasText: 'Inline Capture Author' }).locator('.card-open').click();
@@ -1235,28 +1273,29 @@ async function main() {
         await dashboard.waitForFunction(() => document.querySelectorAll('.card').length === 3);
         await dashboard.locator('.card', { hasText: 'Inline Capture Author' }).locator('.card-open').click();
         await dashboard.waitForSelector('.drawer-outbound-links a');
+        await dashboard.keyboard.press('Escape');
+        await dashboard.waitForSelector('.drawer', { state: 'detached' });
 
         await linkedinPage.evaluate(() => {
           const partial = document.createElement('article');
           partial.className = 'feed-shared-update-v2';
           partial.setAttribute('data-urn', 'urn:li:activity:7410000000000000004');
+          partial.innerHTML = '<button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000004/" aria-label="Open control menu for post">…</button>';
           document.querySelector('main')?.append(partial);
           const empty = document.createElement('article');
           empty.className = 'feed-shared-update-v2';
+          empty.innerHTML = '<button type="button" class="post-menu" aria-label="Open control menu for post">…</button>';
           document.querySelector('main')?.append(empty);
         });
         const partialPost = linkedinPage.locator('article[data-urn="urn:li:activity:7410000000000000004"]');
         await pollUntil(() => partialPost.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))), 'partial capture action appears');
         await partialPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
         await pollUntil(
-          () => partialPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('missing: post text, author, outbound links.')),
-          'partial capture names each missing field',
+          () => partialPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Nothing was saved.')),
+          'post with no text, author, links or URL shows failure feedback',
         );
-        await pollUntil(async () => (await readDb(dashboard)).items.length === 4, 'partial item retains its captured source URL');
-        await pollUntil(async () => (await noticeText()) === 'Post captured', 'capture notice falls back to neutral wording without an author');
-        db = await readDb(dashboard);
-        const partialItem = db.items.find((item) => item.postUrn === 'urn:li:activity:7410000000000000004');
-        assert(partialItem && partialItem.url && !partialItem.text && partialItem.links?.length === 0, 'partial item preserves source URL without inventing post content');
+        await pollUntil(async () => (await noticeKind()) === 'error', 'empty-value capture shows the error notice');
+        await pollUntil(async () => (await readDb(dashboard)).items.length === 3, 'post with only a menu button does not create an item in Step 1');
 
         const emptyPost = linkedinPage.locator('article.feed-shared-update-v2').last();
         await pollUntil(() => emptyPost.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))), 'empty post capture action appears');
@@ -1268,7 +1307,87 @@ async function main() {
         await pollUntil(async () => (await noticeKind()) === 'error', 'failed capture shows the error notice instead of a captured notice');
         assertEqual(await noticeText(), 'Could not save this post', 'failure notice does not falsely claim a capture');
         await sleep(250);
-        assertEqual((await readDb(dashboard)).items.length, 4, 'empty capture does not create an item');
+        assertEqual((await readDb(dashboard)).items.length, 3, 'empty capture does not create an item');
+
+        // A post whose permalink cannot be resolved must still save its captured
+        // content (the source URL is optional metadata, not a save precondition).
+        await linkedinPage.evaluate(() => {
+          const noUrl = document.createElement('article');
+          noUrl.className = 'feed-shared-update-v2';
+          noUrl.id = 'no-url-post';
+          noUrl.innerHTML = `
+            <div class="update-components-actor">
+              <a class="update-components-actor__meta" href="https://www.linkedin.com/in/no-url-author/">
+                <span class="update-components-actor__name">No URL Author</span>
+              </a>
+              <button type="button" class="post-menu" aria-label="Open control menu for post by No URL Author">…</button>
+            </div>
+            <div class="update-components-text">Post content still saves when its permalink cannot be resolved. <a href="https://example.org/no-url-resource">Resource</a></div>`;
+          document.querySelector('main')?.append(noUrl);
+        });
+        const noUrlPost = linkedinPage.locator('#no-url-post');
+        await pollUntil(
+          () => noUrlPost.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))),
+          'unresolvable-url post gets a save action',
+        );
+        await noUrlPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
+        await pollUntil(
+          () =>
+            noUrlPost.evaluate((el) =>
+              el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Saved; missing: source URL.'),
+            ),
+          'unresolvable-url post saves and reports the missing source URL',
+          { timeout: 9000 },
+        );
+        await pollUntil(async () => (await readDb(dashboard)).items.length === 4, 'post with unresolved URL is still persisted');
+        let noUrlDb = await readDb(dashboard);
+        const noUrlItem = noUrlDb.items.find((item) => item.text.includes('permalink cannot be resolved'));
+        assert(noUrlItem, 'unresolvable-url post record exists');
+        assertEqual(noUrlItem.url, '', 'unresolvable-url post stores no fabricated source URL');
+        assertEqual(noUrlItem.author.name, 'No URL Author', 'unresolvable-url post keeps its author');
+
+        // The owner can add the missing source URL later from the dashboard drawer.
+        await dashboard.bringToFront();
+        await dashboard.waitForFunction(() => document.querySelectorAll('.card').length === 4);
+        await dashboard.locator('.card', { hasText: 'No URL Author' }).locator('.card-open').click();
+        await dashboard.waitForSelector('#drawer-url');
+        assertEqual(await dashboard.locator('#drawer-url').inputValue(), '', 'drawer starts with no source URL for a URL-less save');
+        const manualUrl = 'https://www.linkedin.com/posts/no-url-author_manual-fix-activity-7410000000000000042-XyZ/';
+        await dashboard.locator('#drawer-url').fill(manualUrl);
+        await dashboard.waitForSelector('.drawer-savebar');
+        await dashboard.locator('.drawer-savebar button', { hasText: 'Save changes' }).click();
+        await dashboard.waitForSelector('.drawer-savebar', { state: 'detached' });
+        await pollUntil(
+          async () => {
+            const item = (await readDb(dashboard)).items.find((entry) => entry.id === noUrlItem.id);
+            return item?.url === manualUrl && item.postUrn === 'urn:li:activity:7410000000000000042';
+          },
+          'owner-added source URL persists and derives the activity URN',
+          { timeout: 5000 },
+        );
+        await dashboard.keyboard.press('Escape');
+        await dashboard.waitForSelector('.drawer', { state: 'detached' });
+
+        await dashboard.evaluate(
+          (itemId) =>
+            new Promise((resolve, reject) => {
+              const request = indexedDB.open('postvault', 1);
+              request.onerror = () => reject(request.error ?? new Error('IDB open failed'));
+              request.onsuccess = () => {
+                const db = request.result;
+                const tx = db.transaction('items', 'readwrite');
+                tx.objectStore('items').delete(itemId);
+                tx.oncomplete = () => {
+                  db.close();
+                  resolve();
+                };
+                tx.onerror = () => reject(tx.error ?? new Error('IDB delete failed'));
+              };
+            }),
+          noUrlItem.id,
+        );
+        await pollUntil(async () => (await readDb(dashboard)).items.length === 3, 'test cleanup restores the item count');
+        await linkedinPage.evaluate(() => document.getElementById('no-url-post')?.remove());
 
       });
 
@@ -1280,22 +1399,32 @@ async function main() {
             <div class="live-post" data-live-post="1">
               <div class="dynamic-branch componentkey-abc123">
                 <div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298306-0"><a href="https://www.linkedin.com/in/diana-karyan/">Diana Karyan</a></div>
+                <button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7541166864115298306/" aria-label="Open control menu for post by Diana Karyan">…</button>
               </div>
               <div class="dynamic-body"><div><div><div data-testid="expandable-text-box">First line of Diana's post
 1. Item one
 2. Item two</div></div></div></div>
             </div>
             <div class="live-post" data-live-post="2">
-              <div class="dynamic-branch"><div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298307-0">Second Author</div></div>
+              <div class="dynamic-branch">
+                <div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298307-0">Second Author</div>
+                <button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7541166864115298307/" aria-label="Open control menu for post by Second Author">…</button>
+              </div>
               <div class="dynamic-body"><div><div data-testid="expandable-text-box">Second post long text that must stay with the second author.
 It has multiple lines and belongs to activity 307 ...see more</div></div></div>
             </div>
             <div class="live-post" data-live-post="3">
-              <div class="dynamic-branch"><div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298308-0">No Text Author</div></div>
+              <div class="dynamic-branch">
+                <div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298308-0">No Text Author</div>
+                <button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7541166864115298308/" aria-label="Open control menu for post by No Text Author">…</button>
+              </div>
               <div class="dynamic-body"><div>No expandable text box here</div></div>
             </div>
             <div class="live-post" data-live-post="4">
-              <div class="dynamic-branch"><div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298309-0"></div></div>
+              <div class="dynamic-branch">
+                <div data-sdui-anchor-id="feed-header-urn:li:activity:7541166864115298309-0"></div>
+                <button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7541166864115298309/" aria-label="Open control menu for post">…</button>
+              </div>
               <div class="dynamic-body"><div data-testid="expandable-text-box">Text only post with no author in its header.</div></div>
             </div>
             <div class="live-post feed-shared-update-v2" data-live-post="5">
@@ -1303,6 +1432,7 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
                 <a class="update-components-actor__meta" href="https://www.linkedin.com/in/permalink-author/">
                   <span class="update-components-actor__name">Permalink Author</span>
                 </a>
+                <button type="button" class="post-menu" aria-label="Open control menu for post by Permalink Author">…</button>
               </div>
               <div class="dynamic-body">
                 <div><a href="https://www.linkedin.com/posts/permalink-author_live-permalink-activity-7541166864115298310-XyZ/?utm_source=share">View post</a></div>
@@ -1324,26 +1454,23 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
 
         const secondLive = livePosts.nth(1);
         await secondLive.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
-        await pollUntil(async () => (await readDb(dashboard)).items.length === 5, 'live-style post is persisted locally');
+        await pollUntil(async () => (await readDb(dashboard)).items.length === 4, 'live-style post is persisted locally');
         const db = await readDb(dashboard);
-        const liveItem = db.items.find((item) => item.postUrn === 'urn:li:activity:7541166864115298307');
-        assert(liveItem, 'live-style extraction stores the header activity URN');
+        const liveItem = db.items.find((item) => item.author.name === 'Second Author' && item.text.includes('Second post long text'));
+        assert(liveItem, 'live-style post record exists');
         assertEqual(liveItem.author.name, 'Second Author', 'live-style extraction associates the header author');
         assert(liveItem.text.includes('Second post long text') && !liveItem.text.includes("Diana's post"), 'live-style extraction keeps text with its own post');
-        assertEqual(liveItem.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7541166864115298307/', 'live-style extraction builds source URL from activity ID');
+        assertEqual(liveItem.url, '', 'Step 1 saves the live-style post without resolving a source URL');
+        assertEqual(liveItem.postUrn ?? '', '', 'Step 1 stores no post URN');
 
         const permalinkLive = livePosts.nth(4);
         await permalinkLive.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
-        await pollUntil(async () => (await readDb(dashboard)).items.length === 6, 'permalink-only live post is persisted locally');
+        await pollUntil(async () => (await readDb(dashboard)).items.length === 5, 'permalink-only live post is persisted locally');
         const permalinkDb = await readDb(dashboard);
-        const permalinkItem = permalinkDb.items.find((item) => item.postUrn === 'urn:li:activity:7541166864115298310');
-        assert(permalinkItem, 'live-style extraction derives the activity URN from a /posts/ permalink');
+        const permalinkItem = permalinkDb.items.find((item) => item.author.name === 'Permalink Author');
+        assert(permalinkItem, 'permalink-only live post record exists');
         assertEqual(permalinkItem.author.name, 'Permalink Author', 'permalink-only post keeps its author');
-        assertEqual(
-          permalinkItem.url,
-          'https://www.linkedin.com/posts/permalink-author_live-permalink-activity-7541166864115298310-XyZ/',
-          'permalink-only post stores its canonical /posts/ source URL',
-        );
+        assertEqual(permalinkItem.url, '', 'Step 1 saves the permalink-only post without resolving a source URL');
         assert(
           Array.isArray(permalinkItem.categories) && permalinkItem.categories.includes('Event'),
           'live-style post with event wording is classified as Event',
@@ -1451,7 +1578,7 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
             'Seeded Post 1',
             'Permalink Author',
             'Second Author',
-            'LinkedIn',
+            'Inline Capture Author',
           ].join(','),
           'the 10 newest posts, including older saved posts after the seeded batch, come first in order',
         );
@@ -1505,6 +1632,7 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
                 <span class="update-components-actor__name">Tall Post Author</span>
                 <span class="update-components-actor__description">Long-form writer</span>
               </a>
+              <button type="button" class="post-menu" data-copy-url="https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000099/" aria-label="Open control menu for post by Tall Post Author">…</button>
             </div>
             <div data-testid="expandable-text-box" class="update-components-text">A long post whose full height must be stitched into one screenshot.</div>`;
           document.querySelector('main')?.append(post);
@@ -1551,12 +1679,12 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         const saved = await pollUntil(
           async () => {
             const db = await readDb(dashboard);
-            return db.items.some((item) => item.postUrn === 'urn:li:activity:7410000000000000099') ? db : null;
+            return db.items.some((item) => item.author.name === 'Tall Post Author') ? db : null;
           },
           'tall post item persisted',
           { timeout: 10_000 },
         );
-        const tallItem = saved.items.find((item) => item.postUrn === 'urn:li:activity:7410000000000000099');
+        const tallItem = saved.items.find((item) => item.author.name === 'Tall Post Author');
         assertEqual(tallItem.author.name, 'Tall Post Author', 'tall post author captured');
         assert(tallItem.hasScreenshot && tallItem.screenshot, 'tall post has a stitched screenshot');
         assertEqual(tallItem.screenshot.width, 800, 'stitched screenshot downscaled to 800px wide');
@@ -1679,6 +1807,39 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         const finalText = await sidepanel.text();
         assert(!/Visible on this page|Rescan this page|Saved to your vault/i.test(finalText), 'sidepanel shows only the compact connected launcher');
         await sidepanel.screenshot('e2e-sp-final.png');
+      });
+
+      await step('Fallback selected-text save works without LinkedIn selectors and records URL only on post pages', async () => {
+        const feedResult = await dashboard.evaluate(async () => {
+          return chrome.runtime.sendMessage({
+            type: 'SAVE_SELECTION_FALLBACK',
+            text: 'Selected fallback insight from feed with no selectors.',
+            pageUrl: 'https://www.linkedin.com/feed/?trk=home',
+          });
+        });
+        assert(feedResult?.ok === true && Boolean(feedResult?.id), `feed selection fallback saves (${JSON.stringify(feedResult)})`);
+        assert(feedResult.missingFields?.includes('source URL'), 'feed selection fallback marks source URL missing');
+        const feedItem = await swCall(`(async () => {
+          const db = await new Promise((res, rej) => { const r = indexedDB.open('postvault', 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+          return await new Promise((res, rej) => { const r = db.transaction('items').objectStore('items').get(${JSON.stringify(feedResult.id)}); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+        })()`);
+        assertEqual(feedItem?.text, 'Selected fallback insight from feed with no selectors.', 'feed selection text stored');
+        assertEqual(feedItem?.url, '', 'feed page address is not stored as source URL');
+
+        const postResult = await dashboard.evaluate(async () => {
+          return chrome.runtime.sendMessage({
+            type: 'SAVE_SELECTION_FALLBACK',
+            text: 'Selected fallback insight from direct post page.',
+            pageUrl: 'https://www.linkedin.com/posts/fallback_note-activity-7499999999999999991-XyZ/?utm=1',
+          });
+        });
+        assert(postResult?.ok === true && Boolean(postResult?.id), `post-page selection fallback saves (${JSON.stringify(postResult)})`);
+        const postItem = await swCall(`(async () => {
+          const db = await new Promise((res, rej) => { const r = indexedDB.open('postvault', 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+          return await new Promise((res, rej) => { const r = db.transaction('items').objectStore('items').get(${JSON.stringify(postResult.id)}); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+        })()`);
+        assertEqual(postItem?.url, 'https://www.linkedin.com/posts/fallback_note-activity-7499999999999999991-XyZ/', 'post-page address is stored as canonical source URL');
+        assertEqual(postItem?.postUrn, 'urn:li:activity:7499999999999999991', 'post-page URN derived');
       });
 
       await step('No page errors or unexpected external network requests occurred', async () => {

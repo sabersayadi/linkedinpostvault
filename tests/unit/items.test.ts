@@ -3,10 +3,57 @@ import { describe, expect, it, vi } from 'vitest';
 // actions.ts imports capture.ts (DOM canvas code) and messages.ts; only pure helpers are exercised
 // here, but the module graph is loaded to be sure nothing touches the DOM at import time.
 import { attachScreenshot, cleanManualTags, cleanOutboundLinks, createItem, hasOpenTask, isProcessing, missingPostCaptureFields, normalizeTask, upcomingReminder } from '../../src/lib/items';
-import { addTagToItem, applyItemEdits, removeTagFromItem } from '../../src/lib/items';
+import { addTagToItem, applyItemEdits, findDuplicateCapture, removeTagFromItem } from '../../src/lib/items';
 import { assignedCategories, classifyCategories, setCategoryAssignment, withCategoryAssignments } from '../../src/lib/categories';
 import { normalizeTag } from '../../src/lib/tags';
 import { DAY, HOUR, NOW, makeItem } from './helpers';
+
+describe('findDuplicateCapture', () => {
+  it('does not treat two different posts without URLs as duplicates', () => {
+    const first = makeItem({ url: '', author: { name: 'First Author' }, text: 'First post without a URL.' });
+    const second = makeItem({ url: '', author: { name: 'Second Author' }, text: 'Second post without a URL.' });
+    const sameAuthorDifferentText = makeItem({ url: '', author: { name: 'First Author' }, text: 'Another post without a URL.' });
+    expect(findDuplicateCapture([first], { sourceUrl: '', postUrn: undefined, authorName: 'Second Author', text: second.text })).toBeUndefined();
+    expect(findDuplicateCapture([first], { sourceUrl: '', postUrn: undefined, authorName: 'First Author', text: sameAuthorDifferentText.text })).toBeUndefined();
+  });
+
+  it('matches the same author and text when both posts lack a URL', () => {
+    const first = makeItem({ url: '', postUrn: undefined, author: { name: 'Maya Chen' }, text: 'Same post captured twice.' });
+    const duplicate = findDuplicateCapture([first], {
+      sourceUrl: '',
+      postUrn: undefined,
+      authorName: '  maya   chen ',
+      text: 'same post captured twice.',
+    });
+    expect(duplicate).toBe(first);
+  });
+
+  it('prefers a real URL or activity URN match over text', () => {
+    const first = makeItem({ url: 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000001/', postUrn: 'urn:li:activity:7410000000000000001' });
+    expect(
+      findDuplicateCapture([first], {
+        sourceUrl: 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000001/',
+        postUrn: undefined,
+        authorName: '',
+        text: '',
+      }),
+    ).toBe(first);
+    expect(
+      findDuplicateCapture([first], {
+        sourceUrl: '',
+        postUrn: 'urn:li:activity:7410000000000000001',
+        authorName: '',
+        text: '',
+      }),
+    ).toBe(first);
+  });
+
+  it('does not match on empty URL or empty author/text', () => {
+    const first = makeItem({ url: '', postUrn: undefined, author: { name: 'Maya Chen' }, text: '' });
+    expect(findDuplicateCapture([first], { sourceUrl: '', postUrn: undefined, authorName: '', text: '' })).toBeUndefined();
+    expect(findDuplicateCapture([first], { sourceUrl: '', postUrn: undefined, authorName: 'Maya Chen', text: '' })).toBeUndefined();
+  });
+});
 
 describe('createItem', () => {
   it('builds a complete, normalised item with sensible defaults', () => {

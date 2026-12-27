@@ -173,6 +173,30 @@ export function addTagToItem(item: SavedItem, raw: string): SavedItem {
   return applyItemEdits(item, { manualTags: [...item.manualTags, label] });
 }
 
+function normalizeCaptureValue(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Find an existing capture of the same post. Matches on a real source URL,
+ * a real activity URN, or the same author + post text. Two posts with no URL
+ * and no URN are only treated as duplicates when both author and text match;
+ * an empty URL is never by itself a duplicate key.
+ */
+export function findDuplicateCapture(
+  items: SavedItem[],
+  target: { sourceUrl: string; postUrn?: string; authorName: string; text: string },
+): SavedItem | undefined {
+  const author = normalizeCaptureValue(target.authorName);
+  const text = normalizeCaptureValue(target.text);
+  return items.find((item) => {
+    if (target.sourceUrl && item.url === target.sourceUrl) return true;
+    if (target.postUrn && item.postUrn === target.postUrn) return true;
+    if (!author || !text) return false;
+    return normalizeCaptureValue(item.author?.name ?? '') === author && normalizeCaptureValue(item.text ?? '') === text;
+  });
+}
+
 /** Mark an item as having a freshly captured screenshot that is waiting for OCR. */
 export function attachScreenshot(item: SavedItem, info: ScreenshotInfo): SavedItem {
   const next: SavedItem = {
