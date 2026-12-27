@@ -26,6 +26,12 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.13] - 2026-12-28
+
+### Added
+
+- Local deadline detection (`src/lib/deadlines.ts`), highlighted **Deadline** badge on dashboard cards, and a **Deadlines** view in the dashboard sidebar sorted by upcoming deadline.
+
 ## [0.1.12] - 2026-12-28
 
 ### Changed

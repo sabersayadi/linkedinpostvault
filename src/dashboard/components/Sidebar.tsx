@@ -2,11 +2,11 @@ import { BrandMark, Icon, type IconName } from '../../ui/Icon';
 import { useTheme } from '../../ui/useTheme';
 import { themeToggleLabel } from '../../lib/theme';
 
-export type View = 'library' | 'tasks' | 'reminders' | 'tags' | 'category-learning' | 'category-action' | 'category-jobs' | 'category-events';
+export type View = 'library' | 'deadlines' | 'tasks' | 'reminders' | 'tags' | 'category-learning' | 'category-action' | 'category-jobs' | 'category-events';
 
 interface SidebarProps {
   view: View;
-  counts: { library: number; tasks: number; reminders: number; tags: number; learning: number; action: number; jobs: number; events: number };
+  counts: { library: number; deadlines: number; tasks: number; reminders: number; tags: number; learning: number; action: number; jobs: number; events: number };
   onNavigate: (view: View) => void;
   onOpenSettings: () => void;
   onOpenLinkedIn: () => void;
@@ -14,6 +14,7 @@ interface SidebarProps {
 
 const NAV: Array<{ view: View; label: string; icon: IconName; countKey: keyof SidebarProps['counts']; hint: string }> = [
   { view: 'library', label: 'Library', icon: 'book', countKey: 'library', hint: 'Everything you saved' },
+  { view: 'deadlines', label: 'Deadlines', icon: 'clock', countKey: 'deadlines', hint: 'Posts with application or registration deadlines' },
   { view: 'tasks', label: 'Tasks', icon: 'checkSquare', countKey: 'tasks', hint: 'Open follow-ups' },
   { view: 'reminders', label: 'Reminders', icon: 'bell', countKey: 'reminders', hint: 'Upcoming nudges' },
   { view: 'tags', label: 'Tags', icon: 'tag', countKey: 'tags', hint: 'Topics in your vault' },

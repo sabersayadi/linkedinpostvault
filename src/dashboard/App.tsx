@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, BrandMark } from '../ui/Icon';
+import { extractPostDeadline } from '../lib/deadlines';
 import { assignedCategories } from '../lib/categories';
 import { deleteItem, getAllItems } from '../lib/db';
 import { seedDemoData } from '../lib/demo';
@@ -212,6 +213,7 @@ export default function App() {
   const counts = useMemo(
     () => ({
       library: allItems.length,
+      deadlines: allItems.filter((item) => Boolean(extractPostDeadline(item.text))).length,
       tasks: allItems.filter((item) => item.task?.title && !item.task.done).length,
       reminders: allItems.filter((item) => item.reminderAt && !item.reminderNotifiedAt && item.reminderAt > Date.now()).length,
       tags: collectTagStats(allItems).length,
@@ -430,10 +432,24 @@ export default function App() {
           <EmptyState welcome={welcome} busy={demoBusy} onOpenLinkedIn={openLinkedIn} onTryDemo={() => void handleTryDemo()} onDismissWelcome={dismissWelcome} />
         ) : (
           <>
-            {(view === 'library' || activeCategory) && (
+            {(view === 'library' || view === 'deadlines' || activeCategory) && (
               <LibraryView
-                allItems={categoryItems}
-                hits={categoryHits}
+                allItems={
+                  view === 'deadlines'
+                    ? allItems.filter((item) => Boolean(extractPostDeadline(item.text)))
+                    : categoryItems
+                }
+                hits={
+                  view === 'deadlines'
+                    ? hits
+                        .filter((hit) => Boolean(extractPostDeadline(hit.item.text)))
+                        .sort((a, b) => {
+                          const ta = extractPostDeadline(a.item.text)?.timestamp ?? Number.MAX_SAFE_INTEGER;
+                          const tb = extractPostDeadline(b.item.text)?.timestamp ?? Number.MAX_SAFE_INTEGER;
+                          return ta - tb;
+                        })
+                    : categoryHits
+                }
                 category={activeCategory ?? undefined}
                 loading={loading}
                 query={query}

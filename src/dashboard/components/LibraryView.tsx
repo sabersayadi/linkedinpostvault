@@ -1,4 +1,5 @@
 import type { RefObject } from 'react';
+import { extractPostDeadline } from '../../lib/deadlines';
 import { Icon } from '../../ui/Icon';
 import { splitHighlight, type LibraryFilter, type LibrarySort, type SearchHit } from '../../lib/search';
 import { tagEntries } from '../../lib/tags';
@@ -241,6 +242,7 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
   const shotUrl = shot.url;
   const shotMissing = shot.status === 'missing';
   const itemUrl = sourceUrlForItem(item);
+  const deadline = extractPostDeadline(item.text);
   const entries = tagEntries(item);
   const visibleTags = entries.slice(0, 4);
   const hiddenTags = entries.length - visibleTags.length;
@@ -321,6 +323,27 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
       )}
 
       <div className="card-body">
+        {deadline && (
+          <div
+            className="card-deadline-badge"
+            title={deadline.rawMatch}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              marginBottom: 8,
+              padding: '3px 8px',
+              borderRadius: 999,
+              fontSize: 12,
+              fontWeight: 600,
+              background: 'rgba(217, 119, 6, 0.14)',
+              color: '#b45309',
+              border: '1px solid rgba(217, 119, 6, 0.35)',
+            }}
+          >
+            <Icon name="clock" size={12} /> Deadline: {deadline.label}
+          </div>
+        )}
         <div className="card-author">
           <span className="avatar" style={{ width: 36, height: 36, fontSize: 12, background: avatarGradient(item.author.name) }}>
             {initials(item.author.name)}
