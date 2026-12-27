@@ -26,6 +26,12 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.11] - 2026-12-28
+
+### Changed
+
+- Moved the **Open original post** shortcut link to the top of each dashboard card (above the screenshot and text) for immediate access without scrolling.
+
 ## [0.1.10] - 2026-12-28
 
 ### Added

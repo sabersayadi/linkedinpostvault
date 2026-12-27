@@ -254,6 +254,22 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
 
   return (
     <article className={`card${item.hasScreenshot ? ' has-shot' : ''}`}>
+      {itemUrl && (
+        <div
+          className="card-top-shortcut"
+          style={{ display: 'flex', justifyContent: 'flex-end', padding: '8px 12px 6px' }}
+        >
+          <a
+            className="btn btn-secondary btn-sm card-original"
+            href={itemUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open original post on LinkedIn"
+          >
+            <Icon name="external" size={13} /> Open original post
+          </a>
+        </div>
+      )}
       {item.hasScreenshot ? (
         <button type="button" className="card-shot" onClick={onOpen} aria-label={`Open ${item.author.name}’s saved post`}>
           {shotUrl ? (
@@ -390,11 +406,6 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
             <Icon name="clock" size={12} /> Saved {formatRelativeTime(item.savedAt).toLowerCase()}
           </span>
           <div className="card-actions">
-            {itemUrl && (
-              <a className="btn btn-secondary btn-sm card-original" href={itemUrl} target="_blank" rel="noreferrer" title="Open original post on LinkedIn">
-                <Icon name="external" size={13} /> Open original post
-              </a>
-            )}
             <button type="button" className="icon-btn sm" onClick={onDelete} title="Delete saved item" aria-label="Delete saved item">
               <Icon name="trash" size={15} />
             </button>
