@@ -20,46 +20,39 @@ tracker_status: in-progress
 
 ## Description
 
-PostVault has no profile snapshot capability yet, and the riskiest part is producing one complete A4 PDF from a live LinkedIn personal profile. This spike proves that the profile main page and the full Experience, Education, and Licenses & Certifications sections can be captured, merged in order into one multi-page A4 PDF with LinkedIn's top bar and right rail omitted, and approved by the owner before the production capture story and the history/change-tracking story are built.
+PostVault has no profile snapshot capability yet, and the riskiest part is producing one complete A4 PDF from a live LinkedIn personal profile. This spike proves that the profile main page and the full Experience, Education, and Licenses & Certifications sections can be captured and merged in order into one multi-page A4 PDF without LinkedIn's top bar and right rail. The owner reviews and approves the sample before the production capture and history stories are built.
 
 ## Approach
 
-1. Time-box the prototype to one working day; stop at owner-approved sample or recorded blockers.
-2. Confirm Chrome print-to-PDF via debugger is available on a real profile.
-3. Capture the main profile page and follow the profile's own Experience, Education, and Licenses & Certifications section views.
-4. Hide LinkedIn's top bar, right rail, ads, suggestions, overlays, and PostVault UI in print output; load lazy entries and expand available text.
-5. Merge the four parts in order into one multi-page A4 PDF saved at `samples/profile-snapshot-sample.pdf`.
-6. Show the sample PDF to the owner and record layout, completeness, exclusions, and capture findings in the spike result beside this ticket.
-7. Stop for owner sign-off before production snapshot capture or dashboard history work begins.
+1. Time-box the prototype to one working day; stop at an owner-approved sample or recorded blockers.
+2. Add `samples/` to `.gitignore` before writing any real-profile PDF so personal LinkedIn data is never committed.
+3. Confirm Chrome print-to-PDF via `chrome.debugger` on a real profile, ensuring `chrome.debugger.detach` runs on every exit (success, error, cancel, or open DevTools).
+4. Decide and record active-tab vs. temporary background-tab capture (preserving history and progress UI, or closing the background tab on every outcome).
+5. Capture the main profile page and the profile's Experience, Education, and Licenses & Certifications views, deciding whether main-page preview blocks are kept or suppressed in print CSS and how short sections without a `/details/` link are handled.
+6. Hide LinkedIn's top bar, right rail, ads, suggestions, overlays, and PostVault UI in print output; load lazy entries and expand available text.
+7. Merge the four parts in order into one multi-page A4 PDF saved at `samples/profile-snapshot-sample.pdf`.
+8. Show the sample PDF to the owner, record all capture and layout decisions in the spike result beside this ticket, and stop for owner sign-off.
 
 ## Acceptance Criteria
 
-1. **Capture approach confirmed:** The sample uses Chrome print-to-PDF via `chrome.debugger` (multi-page A4, rendered profile content) and records whether a screenshot-stitch fallback is needed if printing fails.
+1. **Capture approach confirmed:** The sample uses Chrome print-to-PDF via `chrome.debugger` (multi-page A4, rendered profile content), and the spike result records active-tab vs. background-tab navigation, debugger cleanup behavior, and whether a screenshot-stitch fallback is needed if printing fails.
    Verify: decision note in `_bmad-output/epic-linkedin-profile-pdf-snapshots/tickets/spike-prove-a-complete-four-part-profile-pdf-capture-and-approve-t-result.md`.
-2. **Complete four-part sample:** The sample PDF contains the profile main page, complete Experience, complete Education, and complete Licenses & Certifications from one real personal profile, with entries beyond the main page previews present.
-   Verify: `samples/profile-snapshot-sample.pdf` opened and inspected page by page.
-3. **Exclusions and layout:** The sample PDF is multi-page A4 and contains no LinkedIn global top bar, right rail, ads, suggestions, messaging overlays, or PostVault controls; section headings or cover treatment are recorded for the production story.
+2. **Complete four-part sample:** The sample PDF contains the profile main page, complete Experience, complete Education, and complete Licenses & Certifications from one real personal profile, with entries beyond the main-page previews present and `samples/` gitignored.
+   Verify: `samples/profile-snapshot-sample.pdf` opened and inspected page by page; `git status` confirms `samples/` is ignored.
+3. **Exclusions and layout:** The sample PDF is multi-page A4 and contains no LinkedIn global top bar, right rail, ads, suggestions, messaging overlays, or PostVault controls; main-page preview handling, short-section fallback, and section headings or cover treatment are recorded for the production story.
    Verify: inspected sample PDF plus decision notes in the result file.
-4. **Owner sign-off:** The owner approves the sample layout, completeness, and exclusions, or records required changes before sign-off.
+4. **High-risk viewer check:** The approved sample PDF opens cleanly in a second PDF viewer with all pages rendered, selectable text, and zero LinkedIn chrome on any page.
+   Verify: secondary viewer inspection noted in the result file.
+5. **Owner sign-off:** The owner approves the sample layout, completeness, and exclusions, or records required changes before sign-off.
    Verify: named owner sign-off recorded in the spike result file; approval message from the owner.
 
 ## References
 
 - parent — _bmad-output/epic-linkedin-profile-pdf-snapshots/epic-linkedin-profile-pdf-snapshots.md, Requirements
 - product — PROJECT_AIM_AND_ARCHITECTURE.md, sections 2, 4 Working rules for feature changes, 6 Data and privacy expectations, and 7 First-release scope boundaries
-- architecture — src/content.ts
-- architecture — src/background.ts
-- architecture — src/manifest.json
-- architecture — src/profile-location.ts
-- test — tests/e2e.mjs
 
 ## Notes
 
-- Decision: 2026-12-28 — Owner requires a sample PDF to be shown and approved before the rest of the profile snapshot epic is built.
-- Decision: 2026-12-28 — Owner approved a multi-page A4 PDF and confirmed complete job history, education history, and certificates are in scope with the profile main page in one document.
-- Decision: 2026-12-28 — Owner approved Chrome print-to-PDF via the debugger permission as the primary capture approach; a stitched screenshot fallback may be used only if print fails, and the sample decides the final layout.
-- Decision: 2026-12-28 — Personal-use stakes: UX design artifacts and specialist UX/architecture companions are declined; this spike produces the sample and capture decision only.
-- Assumption: “Certificate” maps to LinkedIn's Licenses & Certifications section; default sample layout has no separate cover page and adds section headings before the appended Experience, Education, and Licenses & Certifications parts. The owner confirms or corrects these at sample sign-off.
+- Decision: 2026-12-28 — Owner approved Chrome print-to-PDF via `chrome.debugger` as the primary capture approach; a stitched screenshot fallback is used only if print fails, and the sample decides the final layout.
 - Risk: high — an incomplete or badly formatted sample would misdirect production capture and the change-tracking history built on it.
 - The real-profile sample uses the owner's authenticated Chrome session on `https://www.linkedin.com/in/sabers/`; the owner performs the sign-off step.
-- High-risk check beyond criteria: open the approved sample PDF off-device (or in a second viewer) and confirm all pages render, text is selectable, and no LinkedIn chrome appears on any page.
