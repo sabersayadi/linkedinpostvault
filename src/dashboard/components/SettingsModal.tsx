@@ -3,6 +3,12 @@ import { Icon } from '../../ui/Icon';
 import { backupFileName, buildBackup, importBackupText } from '../../lib/backup';
 import { clearAllData } from '../../lib/db';
 import { seedDemoData } from '../../lib/demo';
+import {
+  authenticateGoogleDrive,
+  getDriveRedirectUri,
+  restoreLibraryFromGoogleDrive,
+  syncLibraryToGoogleDrive,
+} from '../../lib/gdrive';
 import { sendMessage } from '../../lib/messages';
 import { getSettings, originPatternForUrl, saveSettings } from '../../lib/settings';
 import { DEFAULT_SETTINGS, type SavedItem, type Settings } from '../../lib/types';
@@ -18,7 +24,7 @@ interface SettingsModalProps {
   onConfirm: (request: ConfirmRequest) => void;
 }
 
-type Busy = 'export' | 'import' | 'demo' | 'clear' | 'ai' | null;
+type Busy = 'export' | 'import' | 'demo' | 'clear' | 'ai' | 'drive-sync' | 'drive-restore' | null;
 
 function formatStorage(bytes: number | null): string {
   if (bytes === null || !Number.isFinite(bytes)) return '—';
@@ -132,6 +138,55 @@ export function SettingsModal({ items, onClose, onDataChanged, onToast, onConfir
       setBusy(null);
     }
   };
+
+  const handleDriveSync = async () => {
+    const clientId = (settings.driveClientId ?? '').trim();
+    if (!clientId) {
+      onToast('Enter your Google OAuth Client ID first.', 'error');
+      return;
+    }
+    setBusy('drive-sync');
+    try {
+      await saveSettings({ ...settings, driveClientId: clientId });
+      const token = await authenticateGoogleDrive(clientId);
+      const res = await syncLibraryToGoogleDrive(token);
+      const now = Date.now();
+      const updated = { ...settings, driveClientId: clientId, driveLastSyncAt: now };
+      await saveSettings(updated);
+      setSettings(updated);
+      setSaved(updated);
+      onToast(
+        `Synced ${res.itemsSynced} items to Drive/PostVault/ (${res.screenshotsUploaded} new screenshots, ${res.screenshotsSkipped} already uploaded).`,
+        'success',
+      );
+    } catch (error) {
+      onToast(`Google Drive sync failed: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDriveRestore = async () => {
+    const clientId = (settings.driveClientId ?? '').trim();
+    if (!clientId) {
+      onToast('Enter your Google OAuth Client ID first.', 'error');
+      return;
+    }
+    setBusy('drive-restore');
+    try {
+      await saveSettings({ ...settings, driveClientId: clientId });
+      const token = await authenticateGoogleDrive(clientId);
+      const res = await restoreLibraryFromGoogleDrive(token);
+      await onDataChanged();
+      onToast(`Restored ${res.itemsRestored} items and ${res.screenshotsRestored} screenshots from Google Drive.`, 'success');
+    } catch (error) {
+      onToast(`Google Drive restore failed: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const driveRedirectUri = getDriveRedirectUri();
 
   const handleExport = async () => {
     setBusy('export');
@@ -374,6 +429,87 @@ export function SettingsModal({ items, onClose, onDataChanged, onToast, onConfir
                     {busy === 'ai' ? <span className="spinner" /> : <Icon name="check" size={14} />} Save AI settings
                   </button>
                 </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Google Drive Sync --------------------------------------------- */}
+          <section className="settings-section">
+            <div className="settings-section-head">
+              <span className="settings-section-icon">
+                <Icon name="upload" size={18} />
+              </span>
+              <div>
+                <h2 className="settings-section-title">Google Drive sync</h2>
+                <p className="settings-section-sub">
+                  Back up your library to <code>PostVault/postvault-db.json</code> and individual screenshots to{' '}
+                  <code>PostVault/Screenshots/</code>. Google’s account chooser opens every time so you can pick which Drive account to use. Local IndexedDB stays your fast offline cache.
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <label className="field-label" htmlFor="settings-drive-client-id">
+                Google OAuth Client ID (Web application)
+              </label>
+              <input
+                id="settings-drive-client-id"
+                className="input"
+                type="text"
+                placeholder="1234567890-abcdef.apps.googleusercontent.com"
+                value={settings.driveClientId ?? ''}
+                onChange={(e) => setSettings((prev) => ({ ...prev, driveClientId: e.target.value }))}
+              />
+              {driveRedirectUri && (
+                <div style={{ fontSize: 12, opacity: 0.85, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>Authorized redirect URI:</span>
+                  <code style={{ userSelect: 'all' }}>{driveRedirectUri}</code>
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(driveRedirectUri);
+                      onToast('Copied redirect URI.', 'success');
+                    }}
+                  >
+                    Copy
+                  </button>
+                </div>
+              )}
+              {settings.driveLastSyncAt && (
+                <div style={{ fontSize: 12, opacity: 0.8 }}>
+                  Last synced: {new Date(settings.driveLastSyncAt).toLocaleString()}
+                </div>
+              )}
+              <div className="settings-data-grid" style={{ marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="data-action"
+                  onClick={() => void handleDriveSync()}
+                  disabled={busy !== null}
+                >
+                  <span className="data-action-icon">
+                    {busy === 'drive-sync' ? <span className="spinner" /> : <Icon name="upload" size={18} />}
+                  </span>
+                  <span className="data-action-text">
+                    <strong>Sync to Google Drive</strong>
+                    <small>Choose Google account &amp; upload DB + new screenshots.</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="data-action"
+                  onClick={() => void handleDriveRestore()}
+                  disabled={busy !== null}
+                >
+                  <span className="data-action-icon">
+                    {busy === 'drive-restore' ? <span className="spinner" /> : <Icon name="download" size={18} />}
+                  </span>
+                  <span className="data-action-text">
+                    <strong>Restore from Google Drive</strong>
+                    <small>Choose Google account &amp; pull DB + screenshots locally.</small>
+                  </span>
+                </button>
               </div>
             </div>
           </section>

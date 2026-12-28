@@ -1,7 +1,7 @@
 # PostVault — Project Aim & Architecture Brief
 
-**Status:** Working product brief for version `0.1.6`. Inline per-post save with complete stitched screenshots, save-first capture (source URL best-effort), the minimal side panel with a Recent saves list, the shortened top-right capture confirmation notice, shared light/dark themes, the Event category, and the owner-editable source URL field are implemented. The remaining `postvault-fix-v2` steps and requested backlog features are not built yet; see [CHANGELOG.md](CHANGELOG.md).  
-**Updated:** 2026-12-27  
+**Status:** Working product brief for version `0.1.14` (commit `7b6d6bc` on `feat/postvault-inline-capture`). Inline per-post save with complete stitched screenshots, save-first capture + post-save URL enrichment (including `https://lnkd.in/p/...` and direct `/posts/...` pages), right-click selected-text fallback, LinkedIn adapter isolation (`src/linkedin/adapter.ts` + `src/linkedin/save.ts`), top-of-card **Open original post** shortcut, clickable drawer **Source URL**, local **Deadlines** detection and sidebar view, **Author country flag** (passive `/in/*` profile location reader + local cache), automatic full-screenshot OCR disabled, minimal side panel with Recent saves, shortened capture notice, Event category, and shared light/dark themes are implemented and live-verified in Chrome. Remaining work: `postvault-fix-v2` Step 5 (sanitized real-markup fixtures) and Google Drive storage (`tJ8RYE5u`); see [CHANGELOG.md](CHANGELOG.md).  
+**Updated:** 2026-12-28  
 **Purpose:** Record PostVault's personal-use goal, expected behavior, current design, versioning convention, working rules, and remaining work. The architecture below distinguishes implemented behavior from requested work not yet built.
 
 ## 1. Aim
@@ -205,7 +205,10 @@ Settled for v1: one-click save from the inline **Save to PostVault** button on e
 
 ## 10. Suggested next planning step
 
-Run the owner's real-Chrome walkthrough of version `0.1.6` (`postvault-fix-v2` Step 1 live check): reload the unpacked extension from `dist/`, save a live feed post with URL lookup disabled, and confirm the post text, author, links and screenshot save with `missing: source URL` and that the drawer lets the owner add the URL later. Report Step 1 as **live pass** or **unverified**; only after it passes, implement Step 2 (right-click selected-text fallback), then Step 3 (adapter isolation), Step 4 (post-save URL lookup), and Step 5 (real-markup fixtures) one at a time with a live check after each. The requested backlog items (country flag, attachment-only OCR, Google Drive sync, dashboard shortcut placement) remain on the board and are not built yet.
+The core LinkedIn capture workflow (`0.1.14`, commit `7b6d6bc`) is live-verified in real Chrome with 140/140 unit tests passing and all P1 bugs closed in Trello. Remaining items:
+
+1. **Google Drive storage ([`tJ8RYE5u`](https://trello.com/c/tJ8RYE5u)):** sync the PostVault DB to `PostVault/` and screenshots as individual files in `PostVault/Screenshots/` while keeping IndexedDB as the fast offline cache (prerequisite: Google Cloud OAuth 2.0 Client ID for Chrome Extension).
+2. **`postvault-fix-v2` Step 5:** add sanitized real-markup fixtures for one feed card and one post page.
 
 ## 11. Versioning and change tracking
 

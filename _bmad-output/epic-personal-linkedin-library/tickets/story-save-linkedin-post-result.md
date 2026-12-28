@@ -55,9 +55,9 @@ Selected level: medium. The parent completed an independent integrated review. I
 | REQ-22 | Automated pass; **live pass** | Click saves immediately with URL lookup disabled; E2E asserts `Saved; missing: source URL.` and stored empty URL. Owner confirmed live on LinkedIn with build `0.1.6`. |
 | REQ-23 | Automated pass | Drawer `#drawer-url` edits and persists a valid http(s) source URL; invalid input is rejected; unit tests cover normalization. |
 | REQ-24 | Automated pass | Unit tests prove two URL-less posts with different author/text do not collide; same author + text matches. |
-| REQ-25, REQ-26 | Automated pass; live check unverified | Build `0.1.7` adds `Save selection to PostVault` right-click menu (`contextMenus` permission) and `eligibleFallbackPageUrl` (`/posts/` and `/feed/update/` only); unit + E2E pass. Live check on real LinkedIn feed is pending. |
-| REQ-27, REQ-28 | Automated pass; live check unverified | Build `0.1.9` isolates LinkedIn selectors/page reading in `src/linkedin/adapter.ts`, moves selector-free save client to `src/linkedin/save.ts`, and logs failing step names without post text; 5 new unit tests + 28/28 E2E pass. Live check pending. |
-| REQ-29, REQ-30 | Unverified / not built | Post-save URL enrichment and failure/timeout behavior are `postvault-fix-v2` Step 4. |
+| REQ-25, REQ-26 | Automated pass (`0.1.7`) | Build `0.1.7` adds `Save selection to PostVault` right-click menu (`contextMenus` permission) and `eligibleFallbackPageUrl` (`/posts/` and `/feed/update/` only); unit + E2E pass. |
+| REQ-27, REQ-28 | Automated pass; **live pass** (`0.1.9`) | Build `0.1.9` (`2b7261e`) isolates LinkedIn selectors/page reading in `src/linkedin/adapter.ts`, moves selector-free save client to `src/linkedin/save.ts`, fixes direct `/posts/...` pages, and logs failing step names without post text. Verified live in Chrome. |
+| REQ-29, REQ-30 | Automated pass; **live pass** (`0.1.10`) | Build `0.1.10` (`f223dd2`) restores post-save URL enrichment (page address → card link → "Copy link to post" including `https://lnkd.in/p/...`, 3s timeout, menu closed) and adds clickable drawer Source URL. Verified live in Chrome on feed and direct `/posts/...` page. |
 | REQ-31 | Unverified / not built | Sanitized real-markup fixtures are `postvault-fix-v2` Step 5 and require owner-provided HTML. |
 
 ## NOT VERIFIED

@@ -26,6 +26,12 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.15] - 2026-12-28
+
+### Added
+
+- Google Drive sync (`src/lib/gdrive.ts` + Settings UI): backs up `postvault-db.json` to `PostVault/` and individual screenshots to `PostVault/Screenshots/` in Google Drive, and restores them into local IndexedDB. Uses `prompt=select_account` so you can choose which Google account to use on every sync/restore. Declares the `identity` permission in `src/manifest.json`.
+
 ## [0.1.14] - 2026-12-28
 
 ### Added

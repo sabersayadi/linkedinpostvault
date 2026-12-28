@@ -150,6 +150,8 @@ export interface Settings {
   aiApiKey: string;
   aiModel: string;
   aiVision: boolean;
+  driveClientId?: string;
+  driveLastSyncAt?: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -158,6 +160,7 @@ export const DEFAULT_SETTINGS: Settings = {
   aiApiKey: '',
   aiModel: 'gpt-4o-mini',
   aiVision: true,
+  driveClientId: '',
 };
 
 export const RECENT_ITEM_TTL = 1000 * 60 * 60 * 24 * 30;
