@@ -26,6 +26,12 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.14] - 2026-12-28
+
+### Added
+
+- Author country flag (`src/lib/country.ts`): shows the author's country flag beside their name on dashboard cards and in the detail drawer using a local `authorProfileUrl → country` cache populated by a throttled one-time background profile lookup; omits the flag cleanly when unknown.
+
 ## [0.1.13] - 2026-12-28
 
 ### Added

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "PostVault \u2014 Save & search LinkedIn posts",
   "short_name": "PostVault",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "Bookmark LinkedIn posts with screenshots, notes, tasks and reminders. On-device OCR, auto-tagging and a searchable dashboard.",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -53,6 +53,15 @@
       ],
       "js": [
         "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.linkedin.com/in/*"
+      ],
+      "js": [
+        "profile-location.js"
       ],
       "run_at": "document_idle"
     }

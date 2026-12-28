@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { countryToFlag } from '../../lib/country';
 import { Icon } from '../../ui/Icon';
 import { assignedCategories, SAVED_CATEGORIES, setCategoryAssignment } from '../../lib/categories';
 import { applyItemEdits, addTagToItem, removeTagFromItem } from '../../lib/items';
@@ -353,7 +354,14 @@ export function DetailDrawer(props: DetailDrawerProps) {
               </span>
             )}
             <div className="drawer-identity-who">
-              <h2 className="serif drawer-title">{title}</h2>
+              <h2 className="serif drawer-title">
+                {title}
+                {!isArticle && countryToFlag(item.author.country) && (
+                  <span className="author-country-flag" title={item.author.country} style={{ marginLeft: 8 }}>
+                    {countryToFlag(item.author.country)}
+                  </span>
+                )}
+              </h2>
               <p className="drawer-subtitle">{subtitle}</p>
             </div>
           </div>

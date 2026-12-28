@@ -1,4 +1,5 @@
 import type { RefObject } from 'react';
+import { countryToFlag } from '../../lib/country';
 import { extractPostDeadline } from '../../lib/deadlines';
 import { Icon } from '../../ui/Icon';
 import { splitHighlight, type LibraryFilter, type LibrarySort, type SearchHit } from '../../lib/search';
@@ -243,6 +244,7 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
   const shotMissing = shot.status === 'missing';
   const itemUrl = sourceUrlForItem(item);
   const deadline = extractPostDeadline(item.text);
+  const authorFlag = countryToFlag(item.author.country);
   const entries = tagEntries(item);
   const visibleTags = entries.slice(0, 4);
   const hiddenTags = entries.length - visibleTags.length;
@@ -349,7 +351,14 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
             {initials(item.author.name)}
           </span>
           <div className="card-author-who">
-            <strong>{item.author.name}</strong>
+            <strong>
+              {item.author.name}
+              {authorFlag && (
+                <span className="author-country-flag" title={item.author.country} style={{ marginLeft: 6 }}>
+                  {authorFlag}
+                </span>
+              )}
+            </strong>
             <span>{item.author.headline || 'LinkedIn'}</span>
           </div>
         </div>

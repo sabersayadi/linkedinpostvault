@@ -89,6 +89,12 @@ async function main() {
   });
   await build({
     ...shared,
+    entryPoints: [path.join(root, 'src/profile-location.ts')],
+    outfile: path.join(dist, 'profile-location.js'),
+    format: 'iife',
+  });
+  await build({
+    ...shared,
     entryPoints: [path.join(root, 'src/offscreen.ts')],
     outfile: path.join(dist, 'offscreen.js'),
     format: 'iife',

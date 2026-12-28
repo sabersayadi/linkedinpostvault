@@ -21,6 +21,7 @@ export interface Author {
   name: string;
   headline?: string;
   profileUrl?: string;
+  country?: string;
 }
 
 export interface Task {

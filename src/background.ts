@@ -15,11 +15,47 @@ import { attachScreenshot, createItem, findDuplicateCapture, missingPostCaptureF
 import { getSettings, isValidAiConfig } from './lib/settings';
 import { autoTagsForItem } from './lib/tags';
 import type { SavedItem, ScreenshotInfo } from './lib/types';
+import { extractCountryFromProfileHtml } from './lib/country';
 import { canonicalizeLinkedInUrl, eligibleFallbackPageUrl, isLinkedInUrl, linkedInActivityUrn, linkedInPostUrlForUrn, truncate } from './lib/utils';
 
 const ALARM_PREFIX = 'postvault.reminder.';
 const NOTIFICATION_PREFIX = 'postvault.reminder.';
 const CONTEXT_MENU_SAVE_SELECTION_ID = 'postvault.save-selection';
+const AUTHOR_COUNTRY_CACHE_KEY = 'postvault.authorCountryCache';
+let lastCountryLookupAt = 0;
+
+/**
+ * Throttled one-time profile lookup (`authorProfileUrl → country`) using the
+ * owner's LinkedIn session. Caches the result locally and never blocks saving.
+ */
+async function resolveAuthorCountryForItem(itemId: string, profileUrl: string | undefined): Promise<void> {
+  if (!profileUrl || !isLinkedInUrl(profileUrl)) return;
+  const key = profileUrl.split(/[?#]/)[0].replace(/\/$/, '').toLowerCase();
+  if (!key) return;
+  try {
+    const stored = await chrome.storage.local.get(AUTHOR_COUNTRY_CACHE_KEY);
+    const cache: Record<string, string> = (stored[AUTHOR_COUNTRY_CACHE_KEY] as Record<string, string>) ?? {};
+    let country = cache[key];
+    if (country === undefined) {
+      const waitMs = Math.max(0, 4000 - (Date.now() - lastCountryLookupAt));
+      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
+      lastCountryLookupAt = Date.now();
+      const resp = await fetch(profileUrl, { credentials: 'include' });
+      const html = resp.ok ? await resp.text() : '';
+      country = extractCountryFromProfileHtml(html);
+      cache[key] = country;
+      await chrome.storage.local.set({ [AUTHOR_COUNTRY_CACHE_KEY]: cache });
+    }
+    if (!country) return;
+    await mutateItem(itemId, (current) => ({
+      ...current,
+      author: { ...current.author, country },
+    }));
+    broadcastChange(itemId);
+  } catch {
+    // Omit flag cleanly when lookup fails.
+  }
+}
 
 function configureContextMenus(): void {
   try {
@@ -569,6 +605,8 @@ chrome.runtime.onMessage.addListener((
         url?: string;
         text?: unknown;
         pageUrl?: unknown;
+        profileUrl?: unknown;
+        country?: unknown;
         reprocess?: boolean;
         post?: {
           postUrn?: unknown;
@@ -704,6 +742,9 @@ chrome.runtime.onMessage.addListener((
 
           await saveItemWithScreenshot(savedItem, screenshotRecord);
           // Automatic OCR does not run on full PostVault post screenshots (only on actual image attachments).
+          if (authorProfileUrl) {
+            void resolveAuthorCountryForItem(savedItem.id, authorProfileUrl);
+          }
           broadcastChange(savedItem.id);
           return {
             ok: true,
@@ -712,6 +753,36 @@ chrome.runtime.onMessage.addListener((
             screenshotSaved: Boolean(screenshotRecord),
             screenshotError,
           };
+        })(),
+        sendResponse,
+      );
+    }
+
+    case 'CACHE_AUTHOR_COUNTRY': {
+      const profileUrl = typeof message.profileUrl === 'string' ? message.profileUrl.trim() : '';
+      const country = typeof message.country === 'string' ? message.country.trim().toUpperCase() : '';
+      if (!profileUrl || !country || !isLinkedInUrl(profileUrl)) return undefined;
+      return respondAsync(
+        (async () => {
+          const key = profileUrl.split(/[?#]/)[0].replace(/\/$/, '').toLowerCase();
+          const stored = await chrome.storage.local.get(AUTHOR_COUNTRY_CACHE_KEY);
+          const cache: Record<string, string> = (stored[AUTHOR_COUNTRY_CACHE_KEY] as Record<string, string>) ?? {};
+          cache[key] = country;
+          await chrome.storage.local.set({ [AUTHOR_COUNTRY_CACHE_KEY]: cache });
+          const all = await getAllItems();
+          let updatedCount = 0;
+          for (const item of all) {
+            const itemKey = (item.author?.profileUrl ?? '').split(/[?#]/)[0].replace(/\/$/, '').toLowerCase();
+            if (itemKey === key && item.author?.country !== country) {
+              await mutateItem(item.id, (current) => ({
+                ...current,
+                author: { ...current.author, country },
+              }));
+              broadcastChange(item.id);
+              updatedCount += 1;
+            }
+          }
+          return { ok: true, country, updatedCount };
         })(),
         sendResponse,
       );
