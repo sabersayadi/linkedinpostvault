@@ -7,10 +7,13 @@ covers: [REQ-13, REQ-14, REQ-15, REQ-16, REQ-17, REQ-20]
 okrs: [OKR-1]
 invariants: [INV-01, INV-02, INV-03]
 context: [src/dashboard/App.tsx, src/dashboard/components/LibraryView.tsx, src/dashboard/components/DetailDrawer.tsx, src/dashboard/components/Sidebar.tsx, src/lib/types.ts, src/lib/db.ts, src/lib/search.ts, src/sidepanel/App.tsx, tests/e2e.mjs, tests/unit/items.test.ts, tests/unit/search.test.ts]
-after: [2]
+after: ["k0fzjBzx"]
 refined: true
 hitl: true
 risk: medium
+tracker_id: "GvEfzzfI"
+remote: "https://trello.com/c/GvEfzzfI/29-browse-profile-snapshots-and-see-what-changed"
+tracker_status: backlog
 ---
 
 # Browse profile snapshots and see what changed

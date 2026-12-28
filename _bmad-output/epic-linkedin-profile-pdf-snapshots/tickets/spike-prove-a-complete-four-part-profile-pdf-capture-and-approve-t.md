@@ -11,6 +11,9 @@ after: []
 refined: true
 hitl: true
 risk: high
+tracker_id: "EHVzQZIS"
+remote: "https://trello.com/c/EHVzQZIS/27-prove-a-complete-four-part-profile-pdf-capture-and-approve-the-sample"
+tracker_status: in-progress
 ---
 
 # Prove a complete four-part profile PDF capture and approve the sample

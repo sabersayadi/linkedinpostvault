@@ -1,6 +1,7 @@
 ---
-tracker_id: ""
+tracker_id: "tFElMxUD"
 type: epic
+status: in-progress
 title: "Save LinkedIn profiles as full-page PDF snapshots"
 parent: ""
 covers: []
@@ -11,6 +12,8 @@ companions: []
 after: []
 refined: true
 risk: high
+remote: "https://trello.com/c/tFElMxUD/26-save-linkedin-profiles-as-full-page-pdf-snapshots"
+tracker_status: in-progress
 ---
 
 # Save LinkedIn profiles as full-page PDF snapshots

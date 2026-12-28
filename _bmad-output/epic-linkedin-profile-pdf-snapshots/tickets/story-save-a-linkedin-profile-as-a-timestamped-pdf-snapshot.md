@@ -7,10 +7,13 @@ covers: [REQ-02, REQ-03, REQ-04, REQ-05, REQ-06, REQ-07, REQ-08, REQ-09, REQ-10,
 okrs: [OKR-1]
 invariants: [INV-01, INV-02, INV-03, INV-04]
 context: [src/content.ts, src/background.ts, src/manifest.json, src/lib/types.ts, src/lib/db.ts, src/lib/items.ts, src/lib/utils.ts, src/linkedin/adapter.ts, src/linkedin/save.ts, src/dashboard/App.tsx, src/dashboard/components/LibraryView.tsx, src/dashboard/components/DetailDrawer.tsx, tests/e2e.mjs, tests/unit/items.test.ts]
-after: [1]
+after: ["EHVzQZIS"]
 refined: true
 hitl: true
 risk: high
+tracker_id: "k0fzjBzx"
+remote: "https://trello.com/c/k0fzjBzx/28-save-a-linkedin-profile-as-a-timestamped-pdf-snapshot"
+tracker_status: backlog
 ---
 
 # Save a LinkedIn profile as a timestamped PDF snapshot
