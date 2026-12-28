@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import { memo, useEffect, useRef, useState, type RefObject } from 'react';
 import { countryToFlag } from '../../lib/country';
 import { extractPostDeadline } from '../../lib/deadlines';
 import { Icon } from '../../ui/Icon';
@@ -48,9 +48,36 @@ export interface LibraryViewProps {
   onOpenLinkedIn: () => void;
 }
 
+const CARDS_PER_PAGE = 36;
+
 export function LibraryView(props: LibraryViewProps) {
   const { allItems, hits, category, loading, query, filter, sort, activeTag, highlightTerms } = props;
   const filtering = query.trim().length > 0 || filter !== 'all' || Boolean(activeTag);
+  const [visibleCount, setVisibleCount] = useState(CARDS_PER_PAGE);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setVisibleCount(CARDS_PER_PAGE);
+  }, [query, filter, sort, activeTag, category]);
+
+  const visibleHits = hits.slice(0, visibleCount);
+  const remainingCount = Math.max(0, hits.length - visibleHits.length);
+
+  useEffect(() => {
+    if (remainingCount <= 0) return undefined;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((prev) => Math.min(hits.length, prev + CARDS_PER_PAGE));
+        }
+      },
+      { rootMargin: '400px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [remainingCount, hits.length]);
 
   const counts = {
     all: allItems.length,
@@ -197,19 +224,32 @@ export function LibraryView(props: LibraryViewProps) {
           </button>
         </div>
       ) : (
-        <div className="card-grid">
-          {hits.map((hit) => (
-            <ItemCard
-              key={hit.item.id}
-              item={hit.item}
-              terms={highlightTerms}
-              onOpen={() => props.onOpenItem(hit.item.id)}
-              onToggleTask={() => props.onToggleTask(hit.item)}
-              onDelete={() => props.onDeleteItem(hit.item)}
-              onOpenTag={props.onOpenTag}
-            />
-          ))}
-        </div>
+        <>
+          <div className="card-grid">
+            {visibleHits.map((hit) => (
+              <ItemCard
+                key={hit.item.id}
+                item={hit.item}
+                terms={highlightTerms}
+                onOpen={() => props.onOpenItem(hit.item.id)}
+                onToggleTask={() => props.onToggleTask(hit.item)}
+                onDelete={() => props.onDeleteItem(hit.item)}
+                onOpenTag={props.onOpenTag}
+              />
+            ))}
+          </div>
+          {remainingCount > 0 && (
+            <div ref={loadMoreRef} style={{ display: 'flex', justifyContent: 'center', padding: '20px 0 8px' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setVisibleCount((prev) => Math.min(hits.length, prev + CARDS_PER_PAGE))}
+              >
+                Load more ({remainingCount} remaining)
+              </button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -238,8 +278,31 @@ export function Highlighted({ text, terms }: { text: string; terms: string[] }) 
   );
 }
 
-function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: ItemCardProps) {
-  const shot = useScreenshotUrl(item.id, item.hasScreenshot);
+const ItemCard = memo(function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: ItemCardProps) {
+  const cardRef = useRef<HTMLElement | null>(null);
+  const [nearViewport, setNearViewport] = useState(typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    if (nearViewport) return undefined;
+    const el = cardRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setNearViewport(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '300px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [nearViewport]);
+
+  const shot = useScreenshotUrl(item.id, item.hasScreenshot && nearViewport);
   const shotUrl = shot.url;
   const shotMissing = shot.status === 'missing';
   const itemUrl = sourceUrlForItem(item);
@@ -257,7 +320,7 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
   const processing = item.hasScreenshot && !shotMissing && (item.ocr.status === 'pending' || item.ocr.status === 'processing');
 
   return (
-    <article className={`card${item.hasScreenshot ? ' has-shot' : ''}`}>
+    <article ref={cardRef} className={`card${item.hasScreenshot ? ' has-shot' : ''}`}>
       {itemUrl && (
         <div
           className="card-top-shortcut"
@@ -449,7 +512,7 @@ function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: It
       </div>
     </article>
   );
-}
+});
 
 function hostLabel(url: string): string {
   try {

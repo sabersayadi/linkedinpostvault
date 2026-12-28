@@ -26,6 +26,12 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.16] - 2026-12-28
+
+### Changed
+
+- Dashboard performance & low-memory scaling: paginated card grid (36 cards per page with smooth infinite scroll + Load more button), lazy viewport-scoped screenshot blob loading (`IntersectionObserver`), `React.memo` on cards, and deferred non-blocking search (`useDeferredValue`) so typing stays responsive at scale.
+
 ## [0.1.15] - 2026-12-28
 
 ### Added

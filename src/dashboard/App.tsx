@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, BrandMark } from '../ui/Icon';
 import { extractPostDeadline } from '../lib/deadlines';
 import { assignedCategories } from '../lib/categories';
@@ -201,13 +201,14 @@ export default function App() {
   // ----- Derived data ------------------------------------------------------
 
   const allItems = useMemo(() => items ?? [], [items]);
-  const parsed = useMemo(() => parseQuery(query), [query]);
+  const deferredQuery = useDeferredValue(query);
+  const parsed = useMemo(() => parseQuery(deferredQuery), [deferredQuery]);
   const hasTextQuery = parsed.terms.length > 0 || parsed.phrases.length > 0;
   const effectiveSort: LibrarySort = sortChoice ?? (hasTextQuery ? 'relevance' : 'newest');
   const hits = useMemo(
-    () => searchItems(allItems, query, { tag: activeTag, filter, sort: effectiveSort }),
+    () => searchItems(allItems, deferredQuery, { tag: activeTag, filter, sort: effectiveSort }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allItems, query, activeTag, filter, effectiveSort],
+    [allItems, deferredQuery, activeTag, filter, effectiveSort],
   );
   const terms = useMemo(() => (hasTextQuery ? getHighlightTerms(parsed) : []), [hasTextQuery, parsed]);
   const counts = useMemo(
