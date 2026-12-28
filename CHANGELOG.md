@@ -26,6 +26,13 @@ project's pre-stable convention below.
 
 _Nothing unreleased yet._
 
+## [0.1.17] - 2026-12-28
+
+### Added
+
+- Spike 1 (`epic-linkedin-profile-pdf-snapshots`, `EHVzQZIS`): live-verified personal LinkedIn `/in/` profile PDF capture (`src/profile-pdf-sample.ts`, `src/lib/profile-pdf.ts`, `src/background.ts`). Triggers LinkedIn's built-in **Resources / More → Save to PDF** inside the user click gesture (avoiding popup blocking), captures the full-page profile column top-to-bottom on the active tab (excluding the right rail, global top bar, footer, and PostVault post buttons), merges the A4 visual pages + LinkedIn's selectable-text PDF with `pdf-lib`, and downloads `profile-snapshot-sample.pdf`. Live-verified on both own profile (`/in/sabers/`, 10 pages) and another member's profile (`/in/antonbosredon/`, 7 pages); owner signed off on the sample.
+- Added `samples/` to `.gitignore` and declared the `downloads` permission in `src/manifest.json` (`debugger` permission not required).
+
 ## [0.1.16] - 2026-12-28
 
 ### Changed

@@ -16,6 +16,7 @@ import { getSettings, isValidAiConfig } from './lib/settings';
 import { autoTagsForItem } from './lib/tags';
 import type { SavedItem, ScreenshotInfo } from './lib/types';
 import { extractCountryFromProfileHtml } from './lib/country';
+import { buildCombinedProfilePdf, canonicalizeProfileUrl } from './lib/profile-pdf';
 import { canonicalizeLinkedInUrl, eligibleFallbackPageUrl, isLinkedInUrl, linkedInActivityUrn, linkedInPostUrlForUrn, truncate } from './lib/utils';
 
 const ALARM_PREFIX = 'postvault.reminder.';
@@ -891,7 +892,137 @@ chrome.runtime.onMessage.addListener((
       return undefined;
     }
 
+    case 'ARM_PROFILE_PDF_DOWNLOAD': {
+      return respondAsync(armProfilePdfDownload(), sendResponse);
+    }
+
+    case 'MERGE_PROFILE_PDF_SAMPLE': {
+      const tab = sender.tab;
+      const rawUrl = typeof message.profileUrl === 'string' ? message.profileUrl : tab?.url ?? '';
+      const canonical = canonicalizeProfileUrl(rawUrl);
+      const rawPages = (message as { pageDataUrls?: unknown }).pageDataUrls;
+      const pageDataUrls = Array.isArray(rawPages)
+        ? rawPages.filter((u): u is string => typeof u === 'string' && /^data:image\/jpeg;base64,/i.test(u))
+        : [];
+      if (!canonical || pageDataUrls.length === 0) {
+        sendResponse({ ok: false, error: 'Open a personal LinkedIn /in/ profile before capturing.' });
+        return undefined;
+      }
+      return respondAsync(mergeProfilePdfSample(pageDataUrls), sendResponse);
+    }
+
+    case 'CANCEL_PROFILE_PDF_SAMPLE': {
+      cancelProfilePdfSample();
+      sendResponse({ ok: true });
+      return undefined;
+    }
+
     default:
       return undefined;
   }
 });
+
+// ---------------------------------------------------------------------------
+// Spike 1: Full-page profile screenshot + LinkedIn "Save to PDF" merger
+// ---------------------------------------------------------------------------
+
+interface PendingProfilePdfSession {
+  pdfBytesPromise: Promise<Uint8Array>;
+  cleanup: () => void;
+}
+
+let pendingProfilePdf: PendingProfilePdfSession | null = null;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    let part = '';
+    for (let j = 0; j < chunk.length; j += 1) part += String.fromCharCode(chunk[j]);
+    binary += part;
+  }
+  return btoa(binary);
+}
+
+function cancelProfilePdfSample(): void {
+  if (pendingProfilePdf) {
+    pendingProfilePdf.cleanup();
+    pendingProfilePdf = null;
+  }
+}
+
+async function armProfilePdfDownload(): Promise<{ ok: boolean; error?: string }> {
+  cancelProfilePdfSample();
+  let settled = false;
+  let resolveBytes!: (bytes: Uint8Array) => void;
+  let rejectBytes!: (err: Error) => void;
+  const pdfBytesPromise = new Promise<Uint8Array>((resolve, reject) => {
+    resolveBytes = resolve;
+    rejectBytes = reject;
+  });
+
+  const onCreated = (item: chrome.downloads.DownloadItem) => {
+    const url = item.finalUrl || item.url || '';
+    if (!url || url.startsWith('data:')) return;
+    if (settled) return;
+    settled = true;
+    cleanup();
+    // Cancel LinkedIn's raw Profile.pdf download so the owner only gets the
+    // combined `profile-snapshot-sample.pdf` in Downloads.
+    void chrome.downloads.cancel(item.id).catch(() => undefined);
+    void chrome.downloads.erase({ id: item.id }).catch(() => undefined);
+    void fetch(url, { credentials: 'include' })
+      .then(async (resp) => {
+        if (!resp.ok) throw new Error(`Could not fetch LinkedIn PDF (HTTP ${resp.status}).`);
+        return new Uint8Array(await resp.arrayBuffer());
+      })
+      .then(resolveBytes)
+      .catch((err) => rejectBytes(err instanceof Error ? err : new Error(String(err))));
+  };
+
+  const timer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    rejectBytes(new Error('Timed out waiting for LinkedIn "Save to PDF" download.'));
+  }, 30_000);
+
+  const cleanup = () => {
+    clearTimeout(timer);
+    chrome.downloads.onCreated.removeListener(onCreated);
+  };
+
+  chrome.downloads.onCreated.addListener(onCreated);
+  pendingProfilePdf = { pdfBytesPromise, cleanup };
+  return { ok: true };
+}
+
+async function mergeProfilePdfSample(
+  pageDataUrls: string[],
+): Promise<{ ok: boolean; filename?: string; visualPages?: number; error?: string }> {
+  const session = pendingProfilePdf;
+  if (!session) return { ok: false, error: 'No profile PDF capture is in progress.' };
+  try {
+    const linkedInPdfBytes = await session.pdfBytesPromise;
+    const pageJpegs: Uint8Array[] = [];
+    for (const dataUrl of pageDataUrls) {
+      const blob = dataUrlToBlob(dataUrl);
+      pageJpegs.push(new Uint8Array(await blob.arrayBuffer()));
+    }
+    const combined = await buildCombinedProfilePdf(pageJpegs, linkedInPdfBytes);
+    const dataUrl = `data:application/pdf;base64,${bytesToBase64(combined)}`;
+    const filename = 'profile-snapshot-sample.pdf';
+    await chrome.downloads.download({
+      url: dataUrl,
+      filename,
+      conflictAction: 'uniquify',
+      saveAs: false,
+    });
+    return { ok: true, filename, visualPages: pageJpegs.length };
+  } catch (error) {
+    return { ok: false, error: errorMessage(error) };
+  } finally {
+    cancelProfilePdfSample();
+  }
+}

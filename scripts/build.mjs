@@ -95,6 +95,12 @@ async function main() {
   });
   await build({
     ...shared,
+    entryPoints: [path.join(root, 'src/profile-pdf-sample.ts')],
+    outfile: path.join(dist, 'profile-pdf-sample.js'),
+    format: 'iife',
+  });
+  await build({
+    ...shared,
     entryPoints: [path.join(root, 'src/offscreen.ts')],
     outfile: path.join(dist, 'offscreen.js'),
     format: 'iife',
