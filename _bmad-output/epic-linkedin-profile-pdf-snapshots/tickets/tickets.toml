@@ -1,0 +1,52 @@
+# Agreed children for epic-linkedin-profile-pdf-snapshots, in build order.
+
+[[entry]]
+id = 1
+type = "spike"
+title = "Prove a complete four-part profile PDF capture and approve the sample"
+description = "Before production profile capture is built, produce one sample full-page A4 PDF of a real LinkedIn personal profile combining the main profile page with complete Experience, Education, and Licenses & Certifications sections, excluding LinkedIn's top bar and right rail. The owner reviews and approves the sample layout, completeness, and exclusions; the decision feeds the snapshot capture story."
+verify = "Open the sample PDF captured from the owner's real profile and confirm it is one multi-page A4 document with main profile, complete job history, education history, and certificates, with no top bar or right rail; the owner signs off the sample and records the capture decision."
+covers = ["REQ-01"]
+okrs = ["OKR-1"]
+invariants = ["INV-01", "INV-02"]
+context = ["src/content.ts", "src/background.ts", "src/manifest.json", "src/profile-location.ts", "tests/e2e.mjs"]
+after = []
+hitl = true
+risk = "high"
+refine = true
+references = ["parent — _bmad-output/epic-linkedin-profile-pdf-snapshots/epic-linkedin-profile-pdf-snapshots.md, Requirements", "product — PROJECT_AIM_AND_ARCHITECTURE.md, sections 2, 4 Working rules for feature changes, 6 Data and privacy expectations, and 7 First-release scope boundaries", "architecture — src/content.ts", "architecture — src/background.ts", "architecture — src/manifest.json", "architecture — src/profile-location.ts", "test — tests/e2e.mjs"]
+notes = ["Risk: high — an incomplete or badly formatted sample would misdirect production capture and the change-tracking history built on it."]
+
+[[entry]]
+id = 2
+type = "story"
+title = "Save a LinkedIn profile as a timestamped PDF snapshot"
+description = "Using the capture approach approved in the sample spike, add the profile save action on personal LinkedIn `/in/` pages that produces a complete multi-page A4 PDF and stores every save as a new local snapshot with structured section entries. The PDF combines the profile main page with full Experience, Education, and Licenses & Certifications sections, omits LinkedIn's top bar and right rail, shows progress and feedback, and restores the page on every outcome."
+verify = "In Chrome on a real LinkedIn personal profile, click the profile save action and confirm one complete A4 PDF snapshot is stored and survives reload; click again and confirm a second distinct snapshot exists; force a capture failure and confirm no snapshot is created and the tab is restored."
+covers = ["REQ-02", "REQ-03", "REQ-04", "REQ-05", "REQ-06", "REQ-07", "REQ-08", "REQ-09", "REQ-10", "REQ-11", "REQ-12", "REQ-18", "REQ-19"]
+okrs = ["OKR-1"]
+invariants = ["INV-01", "INV-02", "INV-03", "INV-04"]
+context = ["src/content.ts", "src/background.ts", "src/manifest.json", "src/lib/types.ts", "src/lib/db.ts", "src/lib/items.ts", "src/lib/utils.ts", "src/linkedin/adapter.ts", "src/linkedin/save.ts", "src/dashboard/App.tsx", "src/dashboard/components/LibraryView.tsx", "src/dashboard/components/DetailDrawer.tsx", "tests/e2e.mjs", "tests/unit/items.test.ts"]
+after = [1]
+hitl = true
+risk = "high"
+refine = true
+references = ["parent — _bmad-output/epic-linkedin-profile-pdf-snapshots/epic-linkedin-profile-pdf-snapshots.md, Requirements", "product — PROJECT_AIM_AND_ARCHITECTURE.md, sections 2, 4 Working rules for feature changes, 6 Data and privacy expectations, and 7 First-release scope boundaries", "architecture — src/content.ts", "architecture — src/background.ts", "architecture — src/manifest.json", "architecture — src/lib/types.ts", "architecture — src/lib/db.ts", "architecture — src/lib/items.ts", "architecture — src/lib/utils.ts", "architecture — src/linkedin/adapter.ts", "architecture — src/linkedin/save.ts", "architecture — src/dashboard/App.tsx", "architecture — src/dashboard/components/LibraryView.tsx", "architecture — src/dashboard/components/DetailDrawer.tsx", "test — tests/e2e.mjs", "test — tests/unit/items.test.ts"]
+notes = ["Risk: high — a wrong capture could miss profile history, leak page chrome into the PDF, or leave the live profile tab altered; sample approval and live checks are required."]
+
+[[entry]]
+id = 3
+type = "story"
+title = "Browse profile snapshots and see what changed"
+description = "Using the stored snapshots and structured section entries from the capture story, make profile snapshots usable in the dashboard by grouping them per profile newest-first, opening and downloading PDFs, searching profiles by name or headline, deleting single snapshots, and showing added, removed, or changed history entries between consecutive snapshots. The owner checks the timeline and change summary with two snapshots of the same real profile."
+verify = "In the dashboard with two snapshots of the same profile taken before and after a role, education, or certificate change, confirm the grouped newest-first history, PDF open/download, name/headline search, a change summary naming the added, removed, or changed entries, and that deleting one snapshot leaves the other intact."
+covers = ["REQ-13", "REQ-14", "REQ-15", "REQ-16", "REQ-17", "REQ-20"]
+okrs = ["OKR-1"]
+invariants = ["INV-01", "INV-02", "INV-03"]
+context = ["src/dashboard/App.tsx", "src/dashboard/components/LibraryView.tsx", "src/dashboard/components/DetailDrawer.tsx", "src/dashboard/components/Sidebar.tsx", "src/lib/types.ts", "src/lib/db.ts", "src/lib/search.ts", "src/sidepanel/App.tsx", "tests/e2e.mjs", "tests/unit/items.test.ts", "tests/unit/search.test.ts"]
+after = [2]
+hitl = true
+risk = "medium"
+refine = true
+references = ["parent — _bmad-output/epic-linkedin-profile-pdf-snapshots/epic-linkedin-profile-pdf-snapshots.md, Requirements", "product — PROJECT_AIM_AND_ARCHITECTURE.md, sections 2, 4, 6, and 7", "architecture — src/dashboard/App.tsx", "architecture — src/dashboard/components/LibraryView.tsx", "architecture — src/dashboard/components/DetailDrawer.tsx", "architecture — src/dashboard/components/Sidebar.tsx", "architecture — src/lib/types.ts", "architecture — src/lib/db.ts", "architecture — src/lib/search.ts", "architecture — src/sidepanel/App.tsx", "test — tests/e2e.mjs", "test — tests/unit/items.test.ts", "test — tests/unit/search.test.ts"]
+notes = ["Risk: medium — a wrong grouping, delete, or change summary could hide or misreport profile history, but snapshots and PDFs remain preserved."]
