@@ -13,7 +13,7 @@ hitl: true
 risk: high
 tracker_id: "k0fzjBzx"
 remote: "https://trello.com/c/k0fzjBzx/28-save-a-linkedin-profile-as-a-timestamped-pdf-snapshot"
-tracker_status: backlog
+tracker_status: in-progress
 ---
 
 # Save a LinkedIn profile as a timestamped PDF snapshot

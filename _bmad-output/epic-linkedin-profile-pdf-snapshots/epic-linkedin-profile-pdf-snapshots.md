@@ -69,6 +69,7 @@ The owner captures complete PDF snapshots of personal LinkedIn profiles from the
 - **REQ-16 — Delete snapshot:** WHEN the owner deletes a profile snapshot, the extension shall remove that snapshot and its PDF without altering other snapshots of the same profile, recompute consecutive change summaries for surviving snapshots, remove the profile group if no snapshots remain, and close or clear the detail drawer if the deleted snapshot was open.
 - **REQ-17 — Profile search:** WHEN the owner searches the Profiles view with text matching a saved profile's name or headline across any of its snapshots, the extension shall list the matching profile groups and snapshots.
 - **REQ-20 — PDF download:** WHEN the owner chooses to download a profile snapshot, the extension shall save the PDF with a filesystem-safe filename containing the sanitized profile name (falling back to the profile slug if empty) and the capture date and time (`YYYY-MM-DD-HHmmss`) so same-day snapshots never collide, or show an error message if the PDF blob cannot be read.
+- **REQ-21 — Saved posts from this profile:** WHEN the owner views a saved profile in the dashboard Profiles view, the extension shall display the count of locally saved posts matching that profile (by canonical author profile URL when recorded, falling back to normalized exact author name) and, when one or more matching posts exist, provide a link that opens the dashboard Posts view filtered to those posts (showing `0 saved posts` with no dead link when none match).
 
 ## Story Coverage Matrix
 
@@ -76,14 +77,14 @@ The owner captures complete PDF snapshots of personal LinkedIn profiles from the
 | --- | --- | --- | --- | --- |
 | **S1 — Prove and approve the sample profile PDF** | Capture a real personal profile as one four-part A4 PDF and obtain owner approval before production work. | REQ-01 | INV-01, INV-02 | OKR-1 |
 | **S2 — Save a LinkedIn profile as a timestamped PDF snapshot** | Add the profile save action, produce and store a new complete PDF snapshot plus structured section data on each save, with progress, failure handling, and page restoration. | REQ-02–REQ-12, REQ-18, REQ-19 | INV-01, INV-02, INV-03, INV-04 | OKR-1 |
-| **S3 — Browse profile snapshots and see what changed** | Group snapshots by profile, let the owner open, download, delete, and search them, and compare consecutive snapshots for added, removed, or changed history entries. | REQ-13–REQ-17, REQ-20 | INV-01, INV-02, INV-03, INV-04 | OKR-1 |
+| **S3 — Browse profile snapshots and see what changed** | Group snapshots by profile, let the owner open, download, delete, and search them, jump to saved posts from that profile, and compare consecutive snapshots for added, removed, or changed history entries. | REQ-13–REQ-17, REQ-20, REQ-21 | INV-01, INV-02, INV-03, INV-04 | OKR-1 |
 
 ## Done when
 
 - The owner approves a sample A4 profile PDF captured from a real personal profile that contains the main profile plus complete Experience, Education, and Licenses & Certifications sections with LinkedIn's top bar and right rail absent (REQ-01, REQ-05–REQ-08; OKR-1).
 - In Chrome on a real `/in/` profile, activating the save action creates a locally stored snapshot that remains intact after reload, and activating it again creates a distinct snapshot without replacing the first (REQ-02–REQ-04, REQ-09, REQ-18; INV-01, INV-03).
 - Capture shows progress and a success notice naming the profile; a failed or canceled capture leaves no snapshot and restores the profile tab and debugger state (REQ-10–REQ-12, REQ-19; INV-04).
-- The dashboard Profiles view groups snapshots newest-first per profile, opens and downloads PDFs with safe non-colliding filenames, searches by profile name or headline across snapshots, deletes one snapshot cleanly without affecting siblings, and shows added, removed, changed, or no-change summaries between consecutive snapshots (REQ-13–REQ-17, REQ-20; OKR-1).
+- The dashboard Profiles view groups snapshots newest-first per profile, opens and downloads PDFs with safe non-colliding filenames, searches by profile name or headline across snapshots, links each profile to its matching saved posts in the Posts view, deletes one snapshot cleanly without affecting siblings, and shows added, removed, changed, or no-change summaries between consecutive snapshots (REQ-13–REQ-17, REQ-20, REQ-21; OKR-1).
 - Existing post capture, post library, side-panel post list, and post backup/Drive sync remain unchanged, and typecheck, unit, E2E, and owner live checks are reported as automated pass, live pass, or unverified (INV-03, INV-04).
 
 ## Boundaries
@@ -118,6 +119,7 @@ The owner captures complete PDF snapshots of personal LinkedIn profiles from the
 - Decision: 2026-12-28 — Personal-use stakes: UX design artifacts and specialist UX/architecture companions are declined for this epic; reuse existing inline save action, capture notice, dashboard card/drawer, and local storage patterns.
 - Decision: 2026-12-28 — Sequencing: the sample-capture spike is first to prove the riskiest PDF path; the capture/storage story follows, then the snapshot history and change-tracking story.
 - Decision: 2026-12-28 — Review hardening applied: defined canonical URL rules, `chrome.debugger` cleanup and re-entrancy guards, absent-vs-failed section distinction, atomic storage, structured entry schema, dynamic diff recomputation on delete, no-changes state, filename sanitization with timestamp, `INV-04` on Story 3, side panel explicitly posts-only, and `samples/` gitignore guard.
+- Decision: 2026-12-28 — Owner and PM approved adding `REQ-21` (Saved posts from this profile) to Story 3: each profile in the dashboard Profiles view shows the count of locally saved posts matching that profile (canonical author profile URL when recorded, falling back to normalized exact author name) and links to the Posts view filtered to those posts.
 - Assumption: “Certificate” maps to LinkedIn's Licenses & Certifications section.
 - Assumption: The sample spike settles final section header, preview-suppression, and cover layout; default is no separate cover page, with section headings before the appended Experience, Education, and Licenses & Certifications parts.
 - Assumption: Existing JSON backup/restore and Google Drive sync remain post-only in this epic; profile snapshots are stored locally only until a follow-up.
