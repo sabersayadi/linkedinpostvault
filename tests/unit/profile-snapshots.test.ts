@@ -3,6 +3,7 @@ import {
   buildProfilePdfFilename,
   diffProfileSnapshots,
   findMatchingPostsForProfile,
+  findMatchingProfileForPost,
   groupProfileSnapshots,
   searchProfileGroups,
   selectRecentSaves,
@@ -144,6 +145,21 @@ describe('findMatchingPostsForProfile & selectRecentSaves', () => {
 
     const matched = findMatchingPostsForProfile([pByUrl, pByName, pOther], group);
     expect(matched.map((p) => p.id)).toEqual(['p1', 'p2']);
+  });
+
+  it('matches a saved post back to its saved profile group by canonical URL or exact name, and returns null when unmatched (REQ-23)', () => {
+    const group = groupProfileSnapshots([makeSnapshot('s1')])[0];
+    const pByUrl = makePost('p1', { author: { name: 'J. Nam', profileUrl: 'https://www.linkedin.com/in/JudyNam/' } });
+    const pByName = makePost('p2', { author: { name: '  judy   nam  ' } });
+    const pWrongUrlSameName = makePost('p3', {
+      author: { name: 'Judy Nam', profileUrl: 'https://www.linkedin.com/in/someone-else/' },
+    });
+    const pOther = makePost('p4', { author: { name: 'Someone Else', profileUrl: 'https://www.linkedin.com/in/other/' } });
+
+    expect(findMatchingProfileForPost(pByUrl, [group])).toBe(group);
+    expect(findMatchingProfileForPost(pByName, [group])).toBe(group);
+    expect(findMatchingProfileForPost(pWrongUrlSameName, [group])).toBeNull();
+    expect(findMatchingProfileForPost(pOther, [group])).toBeNull();
   });
 
   it('merges posts and profile snapshots newest-first for side-panel Recent saves (REQ-22)', () => {

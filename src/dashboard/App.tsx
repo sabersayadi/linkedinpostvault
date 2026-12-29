@@ -4,7 +4,7 @@ import { extractPostDeadline } from '../lib/deadlines';
 import { assignedCategories } from '../lib/categories';
 import { deleteItem, deleteProfileSnapshot, getAllItems, getAllProfileSnapshots } from '../lib/db';
 import { onRuntimeMessage, sendMessage } from '../lib/messages';
-import { groupProfileSnapshots } from '../lib/profile-snapshots';
+import { findMatchingProfileForPost, groupProfileSnapshots } from '../lib/profile-snapshots';
 import {
   collectTagStats,
   highlightTerms as getHighlightTerms,
@@ -214,6 +214,7 @@ export default function App() {
   // ----- Derived data ------------------------------------------------------
 
   const allItems = useMemo(() => items ?? [], [items]);
+  const profileGroups = useMemo(() => groupProfileSnapshots(profileSnapshots), [profileSnapshots]);
   const deferredQuery = useDeferredValue(query);
   const parsed = useMemo(() => parseQuery(deferredQuery), [deferredQuery]);
   const hasTextQuery = parsed.terms.length > 0 || parsed.phrases.length > 0;
@@ -227,7 +228,7 @@ export default function App() {
   const counts = useMemo(
     () => ({
       library: allItems.length,
-      profiles: groupProfileSnapshots(profileSnapshots).length,
+      profiles: profileGroups.length,
       deadlines: allItems.filter((item) => Boolean(extractPostDeadline(item.text))).length,
       tasks: allItems.filter((item) => item.task?.title && !item.task.done).length,
       reminders: allItems.filter((item) => item.reminderAt && !item.reminderNotifiedAt && item.reminderAt > Date.now()).length,
@@ -237,11 +238,15 @@ export default function App() {
       jobs: allItems.filter((item) => assignedCategories(item).includes('Job Opportunity')).length,
       events: allItems.filter((item) => assignedCategories(item).includes('Event')).length,
     }),
-    [allItems, profileSnapshots],
+    [allItems, profileGroups],
   );
   const selectedItem = useMemo(
     () => (selectedId ? allItems.find((item) => item.id === selectedId) ?? null : null),
     [allItems, selectedId],
+  );
+  const selectedProfileGroup = useMemo(
+    () => (selectedItem ? findMatchingProfileForPost(selectedItem, profileGroups) : null),
+    [selectedItem, profileGroups],
   );
   const activeCategory: SavedCategory | null =
     view === 'category-learning'
@@ -428,6 +433,13 @@ export default function App() {
     scrollMainTop();
   }, []);
 
+  const openProfileSnapshot = useCallback((snapshotId: string) => {
+    setSelectedId(null);
+    setHighlightedSnapshotId(snapshotId);
+    setView('profiles');
+    scrollMainTop();
+  }, []);
+
   // ----- Render ------------------------------------------------------------
 
   const loading = items === null;
@@ -502,6 +514,8 @@ export default function App() {
                 onOpenTag={openTag}
                 onClearSearch={clearSearch}
                 onOpenLinkedIn={openLinkedIn}
+                profileGroups={profileGroups}
+                onOpenProfile={openProfileSnapshot}
               />
             )}
             {view === 'tasks' && (
@@ -549,6 +563,8 @@ export default function App() {
           onToast={pushToast}
           onOpenSettings={() => setSettingsOpen(true)}
           onRetry={handleRetry}
+          profileGroup={selectedProfileGroup}
+          onOpenProfile={openProfileSnapshot}
         />
       )}
 

@@ -453,6 +453,90 @@ async function main() {
     assert.equal(demoBtnCount, 0, 'EmptyState must not render Try it with demo data');
     console.log('  ✓ EmptyState: "Try it with demo data" button removed');
 
+    // Seed matching and unrelated saved posts for REQ-21/REQ-23 navigation checks.
+    await extPage.evaluate(async () => {
+      const posts = [
+        {
+          id: 'post-sami-1',
+          kind: 'post',
+          source: 'linkedin',
+          url: 'https://www.linkedin.com/feed/update/urn:li:activity:5550000000000000001/',
+          postUrn: 'urn:li:activity:5550000000000000001',
+          links: [],
+          author: {
+            name: 'Sami Sayadi',
+            headline: 'Staff Engineer building local-first tools',
+            profileUrl: 'https://www.linkedin.com/in/sabers/',
+          },
+          text: 'A saved post authored by Sami Sayadi about local-first tools.',
+          savedAt: Date.now(),
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          note: '',
+          comment: '',
+          manualTags: [],
+          autoTags: [],
+          aiTags: [],
+          dismissedTags: [],
+          hasScreenshot: false,
+          ocr: { status: 'skipped', text: '' },
+          ai: { status: 'idle' },
+          reminderAt: null,
+          reminderNotifiedAt: null,
+        },
+        {
+          id: 'post-other-1',
+          kind: 'post',
+          source: 'linkedin',
+          url: 'https://www.linkedin.com/feed/update/urn:li:activity:5550000000000000002/',
+          postUrn: 'urn:li:activity:5550000000000000002',
+          links: [],
+          author: {
+            name: 'Other Author',
+            headline: 'Different person',
+            profileUrl: 'https://www.linkedin.com/in/other-author/',
+          },
+          text: 'A saved post by someone without a profile snapshot.',
+          savedAt: Date.now() - 1000,
+          createdAt: Date.now() - 1000,
+          updatedAt: Date.now() - 1000,
+          note: '',
+          comment: '',
+          manualTags: [],
+          autoTags: [],
+          aiTags: [],
+          dismissedTags: [],
+          hasScreenshot: false,
+          ocr: { status: 'skipped', text: '' },
+          ai: { status: 'idle' },
+          reminderAt: null,
+          reminderNotifiedAt: null,
+        },
+      ];
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.open('postvault', 2);
+        request.onerror = () => reject(request.error ?? new Error('IDB open failed'));
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('items', 'readwrite');
+          for (const post of posts) tx.objectStore('items').put(post);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error ?? new Error('IDB seed failed'));
+        };
+      });
+    });
+    await extPage.reload({ waitUntil: 'domcontentloaded' });
+    await extPage.waitForSelector('.card', { timeout: 5_000 });
+
+    // REQ-23: only the post matching a saved profile shows the back-link.
+    const samiCard = extPage.locator('.card').filter({ hasText: 'Sami Sayadi' });
+    const otherCard = extPage.locator('.card').filter({ hasText: 'Other Author' });
+    assert.equal(await samiCard.locator('.card-profile-link').count(), 1, 'Matching post card must link back to saved profile');
+    assert.equal(await otherCard.locator('.card-profile-link').count(), 0, 'Unmatched post card must not show saved-profile link');
+
     // 12. Story 3: Dashboard left-sidebar "Profiles" tab groups snapshots, shows diff, search, and delete.
     const profilesTab = extPage.getByRole('button', { name: /profiles/i });
     await profilesTab.click();
@@ -461,6 +545,28 @@ async function main() {
     assert.equal(rowCount, 3, 'Profiles view must show all 3 snapshots for Sami Sayadi');
     const diffText = await extPage.locator('.pv-diff-box').first().textContent();
     assert.match(diffText || '', /VP Engineering at NewCo/i, 'Profiles view must show the changed/removed role diff');
+
+    // REQ-21: profile's saved-post link opens the filtered Saved posts view, and
+    // REQ-23: the post card links back to the saved profile with its latest snapshot highlighted.
+    assert.match(await extPage.locator('.pv-profile-posts-link').textContent(), /1 saved post/i);
+    await extPage.locator('.pv-profile-posts-link').click();
+    await extPage.waitForSelector('.card', { timeout: 5_000 });
+    assert.equal(await extPage.locator('.card').count(), 1, 'Profile link must filter to the matching saved post');
+    assert.match(await extPage.locator('.card').textContent(), /Sami Sayadi/);
+    await extPage.locator('.card-profile-link').click();
+    await extPage.waitForSelector('.pv-profile-card', { timeout: 5_000 });
+    assert.equal(await extPage.locator('.pv-snapshot-row.is-highlighted').count(), 1, 'Card back-link must highlight the profile snapshot');
+
+    // REQ-23: the Detail Drawer also links back and closes when navigating to the profile.
+    await extPage.getByRole('button', { name: /saved posts/i }).click();
+    await extPage.waitForSelector('.card', { timeout: 5_000 });
+    await extPage.locator('.card').filter({ hasText: 'Sami Sayadi' }).locator('.card-excerpt').click();
+    await extPage.waitForSelector('.drawer-profile-link', { timeout: 5_000 });
+    assert.equal(await extPage.locator('.drawer-profile-link').count(), 1);
+    await extPage.locator('.drawer-profile-link').click();
+    await extPage.waitForSelector('.pv-profile-card', { timeout: 5_000 });
+    assert.equal(await extPage.locator('.drawer').count(), 0, 'Profile back-link from drawer must close the drawer');
+    assert.equal(await extPage.locator('.pv-snapshot-row.is-highlighted').count(), 1, 'Drawer back-link must highlight the profile snapshot');
 
     // REQ-17: Search by headline matches, non-matching hides card.
     const searchInput = extPage.locator('.pv-profiles-search input');
@@ -474,7 +580,7 @@ async function main() {
     // REQ-16: Delete one snapshot removes only that snapshot.
     await extPage.locator('.pv-snapshot-row').first().locator('button[title="Delete this snapshot"]').click();
     await extPage.waitForFunction(() => document.querySelectorAll('.pv-snapshot-row').length === 2, { timeout: 5_000 });
-    console.log('  ✓ Story 3 (REQ-13/15/16/17/21): Dashboard Profiles tab, grouping, diff, search, and delete verified');
+    console.log('  ✓ Story 3 (REQ-13/15/16/17/21/23): Dashboard Profiles tab, grouping, diff, search, delete, and bidirectional post/profile links verified');
 
     // 13. REQ-22: Side panel Recent saves lists saved profile snapshots.
     const spPage = await context.newPage();

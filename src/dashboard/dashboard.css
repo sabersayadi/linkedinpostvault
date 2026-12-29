@@ -808,6 +808,27 @@ body.no-scroll {
   text-overflow: ellipsis;
 }
 
+.card-profile-link,
+.drawer-profile-link {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.card-profile-link:hover,
+.drawer-profile-link:hover {
+  text-decoration: underline;
+}
+
 .card-excerpt {
   display: -webkit-box;
   padding: 0;

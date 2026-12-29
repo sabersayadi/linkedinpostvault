@@ -32,13 +32,14 @@ integration_branch: feat/postvault-inline-capture
 - Added Story 5 Recent saves list with low-res screenshot thumbnails in the side panel and the top-right capture confirmation notice naming the author (with neutral, duplicate, and error variants, auto-dismissing after about 3s).
 - Verification now includes 117 unit tests and 26 E2E steps. Versioning convention and `CHANGELOG.md`; package/build/manifest/UI version synced at `0.1.3`.
 
-## Later releases (2026-12-27 – 2026-12-29, through `0.1.18`)
+## Later releases (2026-12-27 – 2026-12-29, through `0.1.19`)
 
 - `0.1.4`–`0.1.6`: Event category, Open original post links + URN URL backfill, save-first inline capture, owner-editable Source URL, URL-less duplicate detection.
 - `0.1.7`–`0.1.10`: right-click selected-text fallback, LinkedIn adapter/save isolation, post-save URL enrichment + clipboard hook, and direct `/posts/...` fixes.
 - `0.1.11`–`0.1.17`: Open original post moved to top of cards, automatic full-screenshot OCR disabled, local deadline detection + Deadlines view, author country flag, Google Drive sync with account chooser, paginated lazy dashboard, profile PDF sample spike.
 - `0.1.18`: author profile enrichment/display (photo, full headline, country flag) with fire-and-forget isolation (Story S7); pre-screenshot gesture-safe URL resolution + save hardening; `Saved posts` label; deadline regex fix; profile PDF Stories 2–3 (separate epic). Automated pass: typecheck, 19 unit files/175 tests, profile E2E 16/16, main post E2E, build. Owner live Chrome checks pending for author enrichment and profile PDF Stories 2–3.
-- Still not built: `postvault-fix-v2` Step 5 sanitized real-markup fixtures; automatic OCR scoped to actual post image attachments.
+- `0.1.19`: profile Story 3 REQ-23 — bidirectional saved post ↔ saved profile navigation (**View saved profile** on matching post cards and Detail Drawer; opens Profiles with the latest snapshot highlighted). Automated pass: typecheck, 19 unit files/176 tests, profile E2E 16/16, main post E2E 28/28, build at `0.1.19`. Owner live check reported a profile PDF snapshot missing some elements (cause unknown; append/merge appears functional), logged as Trello bug `W85XBEDW` for later.
+- Still not built: `postvault-fix-v2` Step 5 sanitized real-markup fixtures; automatic OCR scoped to actual post image attachments; profile PDF missing-elements bug fix.
 
 ## Rulings
 

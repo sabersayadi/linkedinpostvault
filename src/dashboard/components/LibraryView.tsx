@@ -3,6 +3,7 @@ import { countryToFlag } from '../../lib/country';
 import { extractPostDeadline } from '../../lib/deadlines';
 import { Icon } from '../../ui/Icon';
 import { splitHighlight, type LibraryFilter, type LibrarySort, type SearchHit } from '../../lib/search';
+import { findMatchingProfileForPost, type ProfileSnapshotGroup } from '../../lib/profile-snapshots';
 import { tagEntries } from '../../lib/tags';
 import type { SavedCategory, SavedItem } from '../../lib/types';
 import { formatDateTime, formatDueDate, formatRelativeTime, sourceUrlForItem, truncate } from '../../lib/utils';
@@ -47,6 +48,8 @@ export interface LibraryViewProps {
   onOpenTag: (tag: string) => void;
   onClearSearch: () => void;
   onOpenLinkedIn: () => void;
+  profileGroups: ProfileSnapshotGroup[];
+  onOpenProfile: (snapshotId: string) => void;
 }
 
 const CARDS_PER_PAGE = 36;
@@ -236,6 +239,8 @@ export function LibraryView(props: LibraryViewProps) {
                 onToggleTask={() => props.onToggleTask(hit.item)}
                 onDelete={() => props.onDeleteItem(hit.item)}
                 onOpenTag={props.onOpenTag}
+                profileGroups={props.profileGroups}
+                onOpenProfile={props.onOpenProfile}
               />
             ))}
           </div>
@@ -267,6 +272,8 @@ interface ItemCardProps {
   onToggleTask: () => void;
   onDelete: () => void;
   onOpenTag: (tag: string) => void;
+  profileGroups: ProfileSnapshotGroup[];
+  onOpenProfile: (snapshotId: string) => void;
 }
 
 export function Highlighted({ text, terms }: { text: string; terms: string[] }) {
@@ -279,7 +286,7 @@ export function Highlighted({ text, terms }: { text: string; terms: string[] }) 
   );
 }
 
-const ItemCard = memo(function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag }: ItemCardProps) {
+const ItemCard = memo(function ItemCard({ item, terms, onOpen, onToggleTask, onDelete, onOpenTag, profileGroups, onOpenProfile }: ItemCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
   const [nearViewport, setNearViewport] = useState(typeof IntersectionObserver === 'undefined');
 
@@ -309,6 +316,7 @@ const ItemCard = memo(function ItemCard({ item, terms, onOpen, onToggleTask, onD
   const itemUrl = sourceUrlForItem(item);
   const deadline = extractPostDeadline(item.text);
   const authorFlag = countryToFlag(item.author.country);
+  const profileGroup = findMatchingProfileForPost(item, profileGroups);
   const entries = tagEntries(item);
   const visibleTags = entries.slice(0, 4);
   const hiddenTags = entries.length - visibleTags.length;
@@ -422,6 +430,16 @@ const ItemCard = memo(function ItemCard({ item, terms, onOpen, onToggleTask, onD
               )}
             </strong>
             <span>{item.author.headline || 'LinkedIn'}</span>
+            {profileGroup && (
+              <button
+                type="button"
+                className="card-profile-link"
+                onClick={() => onOpenProfile(profileGroup.latest.id)}
+                title={`Open saved profile for ${item.author.name}`}
+              >
+                <Icon name="user" size={12} /> View saved profile
+              </button>
+            )}
           </div>
         </div>
 

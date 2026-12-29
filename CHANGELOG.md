@@ -26,6 +26,16 @@ project's pre-stable convention below.
 
 _No unreleased changes yet._
 
+## [0.1.19] - 2026-12-29
+
+### Added
+
+- **Bidirectional saved post ↔ profile navigation (REQ-23):** when a saved post matches a saved profile snapshot (using the same canonical author profile URL or normalized exact author name rules as REQ-21), its dashboard card and Detail Drawer now show a **View saved profile** link. Clicking it opens the dashboard **Profiles** view and highlights that profile's latest snapshot; the Detail Drawer closes as it navigates. Saved posts without a matching profile snapshot show no saved-profile link.
+
+### Changed
+
+- REQ-21 now refers to the **Saved posts** view for matching posts from a profile; the profile-side link and the new post-side link work in both directions.
+
 ## [0.1.18] - 2026-12-29
 
 ### Added

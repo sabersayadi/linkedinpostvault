@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { getProfileSnapshotPdf } from '../../lib/db';
 import {
   buildProfilePdfFilename,
@@ -76,6 +76,12 @@ export function ProfilesView({
 
   const groups = useMemo(() => groupProfileSnapshots(snapshots), [snapshots]);
   const filteredGroups = useMemo(() => searchProfileGroups(groups, query), [groups, query]);
+
+  useEffect(() => {
+    if (!highlightedSnapshotId) return;
+    const row = document.querySelector<HTMLElement>('.pv-snapshot-row.is-highlighted');
+    row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [highlightedSnapshotId, filteredGroups]);
 
   const handleOpenPdf = async (snap: ProfileSnapshot) => {
     setBusyId(snap.id);

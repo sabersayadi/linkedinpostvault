@@ -258,6 +258,22 @@ export function findMatchingPostsForProfile(
   });
 }
 
+/** Match the saved profile group for a saved post using the same rules as REQ-21 (REQ-23). */
+export function findMatchingProfileForPost(
+  item: Pick<SavedItem, 'author'>,
+  groups: readonly ProfileSnapshotGroup[],
+): ProfileSnapshotGroup | null {
+  const authorUrl = canonicalizeProfileUrl(item.author?.profileUrl);
+  if (authorUrl) {
+    return groups.find((group) => canonicalizeProfileUrl(group.profileUrl) === authorUrl) ?? null;
+  }
+  const authorName = normKeyPart(item.author?.name);
+  if (!authorName) return null;
+  return (
+    groups.find((group) => group.snapshots.some((snap) => normKeyPart(snap.name) === authorName)) ?? null
+  );
+}
+
 /** Merge saved posts and profile snapshots newest-first for the side panel's Recent saves list (REQ-22). */
 export function selectRecentSaves(
   items: readonly SavedItem[],

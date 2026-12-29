@@ -3,6 +3,7 @@ import { countryToFlag } from '../../lib/country';
 import { Icon } from '../../ui/Icon';
 import { assignedCategories, SAVED_CATEGORIES, setCategoryAssignment } from '../../lib/categories';
 import { applyItemEdits, addTagToItem, removeTagFromItem } from '../../lib/items';
+import type { ProfileSnapshotGroup } from '../../lib/profile-snapshots';
 import { tagEntries, normalizeTag } from '../../lib/tags';
 import type { SavedCategory, SavedItem, Task } from '../../lib/types';
 import {
@@ -38,6 +39,8 @@ interface DetailDrawerProps {
   onToast: (message: string, kind?: Toast['kind']) => void;
   onOpenSettings: () => void;
   onRetry: (item: SavedItem) => void;
+  profileGroup: ProfileSnapshotGroup | null;
+  onOpenProfile: (snapshotId: string) => void;
 }
 
 interface Draft {
@@ -84,7 +87,7 @@ function draftDiffers(draft: Draft, item: SavedItem): boolean {
 }
 
 export function DetailDrawer(props: DetailDrawerProps) {
-  const { item, aiEnabled, onClose, onRegisterClose, onUpdated, onDelete, onOpenLightbox, onOpenTag, onToast, onOpenSettings, onRetry } = props;
+  const { item, aiEnabled, onClose, onRegisterClose, onUpdated, onDelete, onOpenLightbox, onOpenTag, onToast, onOpenSettings, onRetry, profileGroup, onOpenProfile } = props;
   const [draft, setDraft] = useState<Draft>(() => makeDraft(item));
   const [tagInput, setTagInput] = useState('');
   const [tagBusy, setTagBusy] = useState(false);
@@ -360,6 +363,18 @@ export function DetailDrawer(props: DetailDrawerProps) {
                 )}
               </h2>
               <p className="drawer-subtitle">{subtitle}</p>
+              {profileGroup && (
+                <button
+                  type="button"
+                  className="drawer-profile-link"
+                  onClick={() => {
+                    handleClose();
+                    onOpenProfile(profileGroup.latest.id);
+                  }}
+                >
+                  <Icon name="user" size={13} /> View saved profile <Icon name="arrowUpRight" size={12} />
+                </button>
+              )}
             </div>
           </div>
         </header>

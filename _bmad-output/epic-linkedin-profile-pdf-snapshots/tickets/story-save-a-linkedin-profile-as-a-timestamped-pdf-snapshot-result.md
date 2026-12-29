@@ -22,12 +22,13 @@ baseline_revision: 7ca12edaadd5888dd0361cbd1562c1f8621d2b56
 
 ## Verification
 
-- **Automated pass:**
+- **Automated pass (`0.1.19` re-run; capture code unchanged, regression suite passed):**
   - `npm run typecheck`: passed (0 errors).
-  - `npm test`: passed (19 files, 175/175 tests — including `profile-pdf.test.ts`, `profile-parser.test.ts` with 2026 LinkedIn SDUI + decorative `aria-hidden` + bulleted-description coverage, `profile-storage.test.ts` with v1→v2 IndexedDB upgrade, atomic rollback, `deleteProfileSnapshot`, Option A `lastCheckedAt`, empty-id rejection, and all existing post/author unit tests).
-  - `npm run build`: passed (`dist/` built cleanly with `profile-snapshot.js` at 17 KB and no stale `profile-pdf-sample` references).
+  - `npm test`: passed (19 files, 176/176 tests — including `profile-pdf.test.ts`, `profile-parser.test.ts` with 2026 LinkedIn SDUI + decorative `aria-hidden` + bulleted-description coverage, `profile-storage.test.ts` with v1→v2 IndexedDB upgrade, atomic rollback, `deleteProfileSnapshot`, Option A `lastCheckedAt`, empty-id rejection, and all existing post/author unit tests).
+  - `npm run build`: passed (`dist/` built at `0.1.19` cleanly with `profile-snapshot.js` at 17 KB and no stale `profile-pdf-sample` references).
   - `npm run test:e2e:profile`: passed (16/16 checks, including bundle guard, SPA `pushState` mount/unmount, REQ-02 positive/negative, REQ-19 confirmation notice, REQ-12 scroll & chrome restored, Option A unchanged re-save keeping the existing PDF and showing the unchanged notice, REQ-03 save after Experience change creating snapshot #2, REQ-04/05/06/09 atomic storage with multi-page PDF and structured sections including nested roles, REQ-08 stalled-scroll abort, REQ-11 pre- and post-arm HTTP 500 failure recovery, invalid filter guard, REQ-18 reload persistence, EmptyState cleanup, Story 3 dashboard flows, and REQ-22 side-panel profile rows).
 - **Live DOM pass (authenticated in-app browser on `https://www.linkedin.com/in/judynam/`):**
   - Verified live 2026 LinkedIn SDUI extraction: `Judy Nam` / `VP of Marketing, Small Business @ LinkedIn`, 7 Experience roles (including 3 nested roles under `Indeed.com`), 2 Education entries (`UCLA`, `The Wharton School`), absent Certifications omitted cleanly, and `More` → `Save to PDF` (`DIV[role=menuitem]`) trigger found.
+- **Known issue logged 2026-12-29 (not fixed in `0.1.19`, fix later):** owner live Chrome check reported a saved profile PDF snapshot missing some profile elements for an unknown reason while the append/merge function appears to work properly. Tracked in Trello bugs list (`W85XBEDW`); needs real-profile repro to identify the omitted elements, capture/merge/stitch investigation, fix, and live re-verification.
 - **Unverified (pending owner live Chrome extension check):**
   - Full extension click-to-IndexedDB save on `https://www.linkedin.com/in/sabers/` and `https://www.linkedin.com/in/judynam/` in the owner's Chrome profile with `dist/` loaded.
