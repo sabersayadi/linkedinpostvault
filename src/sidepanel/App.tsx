@@ -2,13 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrandMark, Icon } from '../ui/Icon';
 import { formatRelativeTime, isLinkedInUrl } from '../lib/utils';
 import { getAppVersion } from '../lib/version';
-import { getAllItems } from '../lib/db';
+import { getAllItems, getAllProfileSnapshots } from '../lib/db';
 import { onRuntimeMessage } from '../lib/messages';
-import { displayAuthor, recentExcerpt, selectRecentItems } from '../lib/recent';
+import { selectRecentSaves, type RecentSaveEntry } from '../lib/profile-snapshots';
+import { displayAuthor, recentExcerpt } from '../lib/recent';
+import { countryToFlag } from '../lib/country';
 import { getRecentThumbnail } from '../lib/thumbnails';
 import { themeToggleLabel } from '../lib/theme';
 import { useTheme } from '../ui/useTheme';
-import type { SavedItem } from '../lib/types';
 
 type PageState = 'loading' | 'connected' | 'not-linkedin' | 'unreachable';
 
@@ -39,6 +40,12 @@ function openItem(id: string): void {
   void chrome.tabs.create({ url: chrome.runtime.getURL(`dashboard.html?item=${encodeURIComponent(id)}`) });
 }
 
+function openProfileSnapshot(snapshotId: string): void {
+  void chrome.tabs.create({
+    url: chrome.runtime.getURL(`dashboard.html?view=profiles&snapshot=${encodeURIComponent(snapshotId)}`),
+  });
+}
+
 function openDashboard(): void {
   void chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') });
 }
@@ -56,27 +63,62 @@ function PrivacyHint() {
   );
 }
 
-function RecentSaves({ items, thumbnails }: { items: SavedItem[]; thumbnails: Record<string, string> }) {
+function RecentSaves({ entries, thumbnails }: { entries: RecentSaveEntry[]; thumbnails: Record<string, string> }) {
   return (
     <section className="sp-recent" aria-label="Recent saves">
       <div className="sp-recent-head">
         <h2 className="sp-recent-title">Recent saves</h2>
-        {items.length > 0 && <span className="sp-recent-count">{items.length}</span>}
+        {entries.length > 0 && <span className="sp-recent-count">{entries.length}</span>}
       </div>
-      {items.length === 0 ? (
+      {entries.length === 0 ? (
         <p className="sp-recent-empty">
-          No saves yet. Use <strong>Save to PostVault</strong> on a LinkedIn post.
+          No saves yet. Use <strong>Save to PostVault</strong> on a LinkedIn post or <strong>Save Profile Snapshot</strong> on a profile.
         </p>
       ) : (
         <ul className="sp-recent-list">
-          {items.map((item) => {
+          {entries.map((entry) => {
+            if (entry.kind === 'profile') {
+              const snap = entry.snapshot;
+              return (
+                <li key={`profile-${snap.id}`}>
+                  <button
+                    type="button"
+                    className="sp-recent-row"
+                    data-recent-kind="profile"
+                    onClick={() => openProfileSnapshot(snap.id)}
+                    title={`Open ${snap.name}’s profile snapshot in the dashboard`}
+                  >
+                    <span className="sp-recent-thumb sp-recent-thumb--profile" aria-hidden="true">
+                      <Icon name="user" size={15} />
+                    </span>
+                    <span className="sp-recent-body">
+                      <span className="sp-recent-top">
+                        <strong className="sp-recent-author">
+                          {snap.name} <span className="sp-recent-badge">Profile PDF</span>
+                        </strong>
+                        <span className="sp-recent-time">{formatRelativeTime(snap.capturedAt)}</span>
+                      </span>
+                      <span className="sp-recent-excerpt">
+                        {snap.headline || `${snap.pageCount} pages saved`}
+                      </span>
+                    </span>
+                    <span className="sp-recent-chevron" aria-hidden="true">
+                      <Icon name="chevronRight" size={14} />
+                    </span>
+                  </button>
+                </li>
+              );
+            }
+
+            const item = entry.item;
             const author = displayAuthor(item);
             const thumb = thumbnails[item.id];
             return (
-              <li key={item.id}>
+              <li key={`post-${item.id}`}>
                 <button
                   type="button"
                   className="sp-recent-row"
+                  data-recent-kind="post"
                   onClick={() => openItem(item.id)}
                   title={`Open ${author}’s saved post in the dashboard`}
                 >
@@ -89,7 +131,14 @@ function RecentSaves({ items, thumbnails }: { items: SavedItem[]; thumbnails: Re
                   </span>
                   <span className="sp-recent-body">
                     <span className="sp-recent-top">
-                      <strong className="sp-recent-author">{author}</strong>
+                      <strong className="sp-recent-author">
+                        {author}
+                        {countryToFlag(item.author.country) && (
+                          <span className="author-country-flag" title={item.author.country} style={{ marginLeft: 5 }}>
+                            {countryToFlag(item.author.country)}
+                          </span>
+                        )}
+                      </strong>
                       <span className="sp-recent-time">{formatRelativeTime(item.savedAt)}</span>
                     </span>
                     <span className="sp-recent-excerpt">{recentExcerpt(item)}</span>
@@ -188,15 +237,15 @@ function UnreachableView() {
 export default function App() {
   const [pageState, setPageState] = useState<PageState>('loading');
   const checkSeq = useRef(0);
-  const [recent, setRecent] = useState<SavedItem[] | null>(null);
+  const [recent, setRecent] = useState<RecentSaveEntry[] | null>(null);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const { theme, toggleTheme } = useTheme();
   const toggleLabel = themeToggleLabel(theme);
 
   const reloadRecent = useCallback(async () => {
     try {
-      const all = await getAllItems();
-      setRecent(selectRecentItems(all));
+      const [allItems, allSnapshots] = await Promise.all([getAllItems(), getAllProfileSnapshots()]);
+      setRecent(selectRecentSaves(allItems, allSnapshots));
     } catch {
       setRecent((current) => current ?? []);
     }
@@ -205,7 +254,9 @@ export default function App() {
   useEffect(() => {
     void reloadRecent();
     const unsubscribe = onRuntimeMessage((message) => {
-      if (message.type === 'ITEM_CHANGED') void reloadRecent();
+      if (message.type === 'ITEM_CHANGED' || message.type === 'PROFILE_SNAPSHOTS_UPDATED') {
+        void reloadRecent();
+      }
     });
     const onVisible = () => {
       if (document.visibilityState === 'visible') void reloadRecent();
@@ -224,7 +275,9 @@ export default function App() {
     const list = recent ?? [];
     void (async () => {
       const entries = await Promise.all(
-        list.filter((item) => item.hasScreenshot).map(async (item) => [item.id, await getRecentThumbnail(item.id)] as const),
+        list
+          .filter((entry): entry is Extract<RecentSaveEntry, { kind: 'post' }> => entry.kind === 'post' && entry.item.hasScreenshot)
+          .map(async (entry) => [entry.item.id, await getRecentThumbnail(entry.item.id)] as const),
       );
       if (cancelled) return;
       const next: Record<string, string> = {};
@@ -311,7 +364,7 @@ export default function App() {
         {pageState === 'connected' && <ConnectedView />}
         {pageState === 'not-linkedin' && <NotLinkedInView />}
         {pageState === 'unreachable' && <UnreachableView />}
-        {recent !== null && <RecentSaves items={recent} thumbnails={thumbnails} />}
+        {recent !== null && <RecentSaves entries={recent} thumbnails={thumbnails} />}
       </main>
     </div>
   );

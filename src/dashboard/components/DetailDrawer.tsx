@@ -6,14 +6,12 @@ import { applyItemEdits, addTagToItem, removeTagFromItem } from '../../lib/items
 import { tagEntries, normalizeTag } from '../../lib/tags';
 import type { SavedCategory, SavedItem, Task } from '../../lib/types';
 import {
-  avatarGradient,
   formatBytes,
   formatDateTime,
   formatDueDate,
   formatRelativeTime,
   fromDateInput,
   fromDatetimeLocal,
-  initials,
   linkedInActivityUrn,
   nextMondayMorning,
   normalizeManualSourceUrl,
@@ -25,6 +23,7 @@ import {
 import { attachUploadedScreenshot, persistItem, setReminder, setTaskDone, snoozeReminder } from '../actions';
 import { useScreenshotUrl } from '../useScreenshot';
 import { TagPill } from './TagPill';
+import { AuthorAvatar } from './AuthorAvatar';
 import type { LightboxState, Toast } from './Overlays';
 
 interface DetailDrawerProps {
@@ -349,9 +348,7 @@ export function DetailDrawer(props: DetailDrawerProps) {
                 <Icon name="note" size={20} />
               </span>
             ) : (
-              <span className="avatar" style={{ width: 46, height: 46, fontSize: 15, background: avatarGradient(item.author.name) }}>
-                {initials(item.author.name)}
-              </span>
+              <AuthorAvatar author={item.author} size={46} />
             )}
             <div className="drawer-identity-who">
               <h2 className="serif drawer-title">

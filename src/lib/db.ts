@@ -1,12 +1,20 @@
 import { assignedCategories, categoryOverridesFor } from './categories';
 import { effectiveTags } from './tags';
-import type { SavedItem, ScreenshotInfo, ScreenshotRecord } from './types';
+import type {
+  ProfileSnapshot,
+  ProfileSnapshotPdfRecord,
+  SavedItem,
+  ScreenshotInfo,
+  ScreenshotRecord,
+} from './types';
 import { linkedInPostUrlForUrn } from './utils';
 
 export const DB_NAME = 'postvault';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 const ITEMS = 'items';
 const SCREENSHOTS = 'screenshots';
+const PROFILE_SNAPSHOTS = 'profileSnapshots';
+const PROFILE_SNAPSHOT_PDFS = 'profileSnapshotPdfs';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -28,14 +36,31 @@ export function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(SCREENSHOTS)) {
         db.createObjectStore(SCREENSHOTS, { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains(PROFILE_SNAPSHOTS)) {
+        const snapStore = db.createObjectStore(PROFILE_SNAPSHOTS, { keyPath: 'id' });
+        snapStore.createIndex('profileUrl', 'profileUrl');
+        snapStore.createIndex('capturedAt', 'capturedAt');
+      }
+      if (!db.objectStoreNames.contains(PROFILE_SNAPSHOT_PDFS)) {
+        db.createObjectStore(PROFILE_SNAPSHOT_PDFS, { keyPath: 'id' });
+      }
     };
     request.onsuccess = () => {
       const db = request.result;
-      db.onversionchange = () => db.close();
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
       resolve(db);
     };
-    request.onerror = () => reject(request.error ?? new Error('Could not open the local database.'));
-    request.onblocked = () => reject(new Error('The local database is blocked by another tab.'));
+    request.onerror = () => {
+      dbPromise = null;
+      reject(request.error ?? new Error('Could not open the local database.'));
+    };
+    request.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('The local database is blocked by another tab.'));
+    };
   });
   return dbPromise;
 }
@@ -199,6 +224,76 @@ export async function getAllScreenshots(): Promise<ScreenshotRecord[]> {
 export function toScreenshotInfo(record: ScreenshotRecord): ScreenshotInfo {
   const { blob: _blob, ...info } = record;
   return info;
+}
+
+/** Save a profile snapshot metadata record and its PDF blob atomically in one transaction. */
+export async function saveProfileSnapshotWithPdf(
+  snapshot: ProfileSnapshot,
+  pdf: ProfileSnapshotPdfRecord,
+): Promise<void> {
+  if (!snapshot.id || snapshot.id !== pdf.id) {
+    throw new Error('Profile snapshot metadata and PDF record must share a non-empty id.');
+  }
+  const db = await openDb();
+  const tx = db.transaction([PROFILE_SNAPSHOTS, PROFILE_SNAPSHOT_PDFS], 'readwrite');
+  tx.objectStore(PROFILE_SNAPSHOTS).put(snapshot);
+  tx.objectStore(PROFILE_SNAPSHOT_PDFS).put(pdf);
+  await transactionDone(tx);
+}
+
+export async function getProfileSnapshot(id: string): Promise<ProfileSnapshot | undefined> {
+  const db = await openDb();
+  const tx = db.transaction(PROFILE_SNAPSHOTS, 'readonly');
+  return requestToPromise(tx.objectStore(PROFILE_SNAPSHOTS).get(id) as IDBRequest<ProfileSnapshot | undefined>);
+}
+
+export async function getAllProfileSnapshots(): Promise<ProfileSnapshot[]> {
+  const db = await openDb();
+  const tx = db.transaction(PROFILE_SNAPSHOTS, 'readonly');
+  const rows = await requestToPromise(tx.objectStore(PROFILE_SNAPSHOTS).getAll() as IDBRequest<ProfileSnapshot[]>);
+  return rows.sort((a, b) => b.capturedAt - a.capturedAt);
+}
+
+export async function getProfileSnapshotsByUrl(profileUrl: string): Promise<ProfileSnapshot[]> {
+  const db = await openDb();
+  const tx = db.transaction(PROFILE_SNAPSHOTS, 'readonly');
+  const index = tx.objectStore(PROFILE_SNAPSHOTS).index('profileUrl');
+  const rows = await requestToPromise(index.getAll(profileUrl) as IDBRequest<ProfileSnapshot[]>);
+  return rows.sort((a, b) => b.capturedAt - a.capturedAt);
+}
+
+export async function getProfileSnapshotPdf(id: string): Promise<ProfileSnapshotPdfRecord | undefined> {
+  const db = await openDb();
+  const tx = db.transaction(PROFILE_SNAPSHOT_PDFS, 'readonly');
+  return requestToPromise(tx.objectStore(PROFILE_SNAPSHOT_PDFS).get(id) as IDBRequest<ProfileSnapshotPdfRecord | undefined>);
+}
+
+export async function deleteProfileSnapshot(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([PROFILE_SNAPSHOTS, PROFILE_SNAPSHOT_PDFS], 'readwrite');
+  tx.objectStore(PROFILE_SNAPSHOTS).delete(id);
+  tx.objectStore(PROFILE_SNAPSHOT_PDFS).delete(id);
+  await transactionDone(tx);
+}
+
+/** Update `lastCheckedAt` on an existing snapshot without touching its stored PDF blob. */
+export async function updateProfileSnapshotLastChecked(
+  id: string,
+  lastCheckedAt: number,
+): Promise<ProfileSnapshot | undefined> {
+  const db = await openDb();
+  const tx = db.transaction(PROFILE_SNAPSHOTS, 'readwrite');
+  const store = tx.objectStore(PROFILE_SNAPSHOTS);
+  let updated: ProfileSnapshot | undefined;
+  const req = store.get(id);
+  req.onsuccess = () => {
+    const current = req.result as ProfileSnapshot | undefined;
+    if (!current) return;
+    updated = { ...current, lastCheckedAt };
+    store.put(updated);
+  };
+  await transactionDone(tx);
+  return updated;
 }
 
 /** Test helper: drop the cached connection so a fresh database can be opened. */

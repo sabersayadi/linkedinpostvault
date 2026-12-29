@@ -1479,3 +1479,20 @@ body.sidepanel-body {
     display: none;
   }
 }
+
+.sp-recent-thumb--profile {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sp-recent-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  vertical-align: middle;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}

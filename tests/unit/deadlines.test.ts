@@ -23,6 +23,13 @@ describe('extractPostDeadline', () => {
     expect(d?.label).toBe('Mar 1, 2027');
   });
 
+  it('detects "Registration closes DD Month YYYY" without "on" or "by"', () => {
+    const d = extractPostDeadline('⏳ Registration closes 25 January 2027 or when all spots are filled.', NOW);
+    expect(d).not.toBeNull();
+    expect(d?.label).toBe('Jan 25, 2027');
+    expect(d?.rawMatch).toBe('Registration closes 25 January 2027');
+  });
+
   it('returns null when no deadline is present', () => {
     expect(extractPostDeadline('Great thoughts on engineering leadership and product strategy.', NOW)).toBeNull();
     expect(extractPostDeadline('', NOW)).toBeNull();

@@ -91,6 +91,13 @@ export function sanitizeImportedItem(raw: unknown): SavedItem | null {
       name: asString(authorRaw.name) || 'LinkedIn',
       headline: typeof authorRaw.headline === 'string' ? authorRaw.headline : undefined,
       profileUrl: typeof authorRaw.profileUrl === 'string' ? authorRaw.profileUrl : undefined,
+      country: typeof authorRaw.country === 'string' ? authorRaw.country.slice(0, 80) : undefined,
+      avatarDataUrl:
+        typeof authorRaw.avatarDataUrl === 'string' &&
+        /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(authorRaw.avatarDataUrl) &&
+        authorRaw.avatarDataUrl.length <= 120_000
+          ? authorRaw.avatarDataUrl
+          : undefined,
     },
     text: asString(source.text),
     pageTitle: typeof source.pageTitle === 'string' ? source.pageTitle : undefined,

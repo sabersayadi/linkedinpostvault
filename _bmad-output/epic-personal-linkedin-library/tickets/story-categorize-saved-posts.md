@@ -20,11 +20,11 @@ tracker_status: review
 
 ## Description
 
-The owner sees saved local items automatically grouped into Learning, Action/Task, and Job Opportunity, and can edit or assign a post to multiple categories. The category story consumes saved records created by the capture story.
+The owner sees saved local items automatically grouped into Learning, Action/Task, Job Opportunity, and Event, and can edit or assign a post to multiple categories. The category story consumes saved records created by the capture story. Event was added in `0.1.4`.
 
 ## Requirements
 
-- **REQ-09 — Automatic categories:** WHEN the extension categorizes a saved post, it shall assign matching categories from Learning, Action/Task, and Job Opportunity using local post content without requiring an external AI provider.
+- **REQ-09 — Automatic categories:** WHEN the extension categorizes a saved post, it shall assign matching categories from Learning, Action/Task, Job Opportunity, and Event using local post content without requiring an external AI provider.
 - **REQ-10 — Owner-managed categories:** WHEN the owner edits a saved post's categories, the extension shall let the owner add or remove any available category and assign multiple categories to one post.
 - **REQ-11 — Preserve owner assignments:** WHEN automatic categorization runs after the owner has edited a post's categories, the extension shall preserve the owner's category assignments.
 - **REQ-12 — Dashboard category views:** WHEN the owner selects a category in the dashboard, the extension shall show every saved post assigned to that category and let the owner open the post record.
@@ -39,7 +39,7 @@ The owner sees saved local items automatically grouped into Learning, Action/Tas
 
 | Case / ID | Input / Condition | Expected Observable Output | Check Method |
 | --- | --- | --- | --- |
-| REQ-09 | Representative local post content for each initial category | Matching categories are assigned without an external AI call | Automated classifier tests with AI disabled |
+| REQ-09 | Representative local post content for each category (Learning, Action/Task, Job Opportunity, Event) | Matching categories are assigned without an external AI call | Automated classifier tests with AI disabled |
 | REQ-10, REQ-11 | One saved post with an automatic category; owner adds another category and removes an incorrect assignment | Multiple owner-selected assignments persist after reload and a later classification pass | Integration/UI test |
 | REQ-12 | A post assigned to more than one category | The post appears in each selected dashboard category and opens as one saved item | Dashboard test |
 | REQ-13 (OKR-1) | Owner completes the save-to-category journey on a real LinkedIn post | Acceptance record shows pass/fail for capture, links, automatic categories, manual edits, and dashboard retrieval | Owner-run Chrome walkthrough; report as NOT VERIFIED if no live LinkedIn session is available |
@@ -53,3 +53,4 @@ Verify: With AI disabled, open representative saved posts in the dashboard, conf
 - architecture — src/lib/types.ts
 - architecture — src/lib/tags.ts
 - architecture — src/dashboard/components/LibraryView.tsx
+- Built: 2026-12-27 — Version `0.1.4` adds the Event category (events, webinars, conferences, meetups, summits, workshops, RSVP, live sessions) and exposes it in the drawer and dashboard sidebar; existing category behavior is unchanged.

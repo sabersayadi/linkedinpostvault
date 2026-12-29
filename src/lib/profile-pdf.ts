@@ -1,5 +1,5 @@
 /**
- * Profile PDF snapshot helpers (Spike 1 — `epic-linkedin-profile-pdf-snapshots`).
+ * Profile PDF snapshot helpers.
  *
  * Pure helpers for canonicalizing LinkedIn `/in/` profile URLs and building a
  * combined A4 PDF from full-page profile screenshot slices + LinkedIn's
@@ -7,38 +7,11 @@
  */
 
 import { PDFDocument, rgb } from 'pdf-lib';
+export { canonicalizeProfileUrl } from './profile-parser';
 
 /** A4 page dimensions in PDF points (72 pt = 1 inch). */
 export const A4_WIDTH = 595.28;
 export const A4_HEIGHT = 841.89;
-
-/**
- * Normalize any LinkedIn personal profile URL (`/in/<slug>/...`) to its
- * canonical form `https://www.linkedin.com/in/<lowercased-slug>/`.
- * Returns `null` for non-`/in/` URLs (such as `/company/` or `/feed/`).
- */
-export function canonicalizeProfileUrl(raw: string | undefined | null): string | null {
-  if (!raw || typeof raw !== 'string') return null;
-  let url: URL;
-  try {
-    url = new URL(raw.trim());
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-  if (!/(^|\.)linkedin\.com$/i.test(url.hostname)) return null;
-  const match = url.pathname.match(/^\/in\/([^/?#]+)/i);
-  if (!match) return null;
-  let slug = match[1];
-  try {
-    slug = decodeURIComponent(slug);
-  } catch {
-    // Keep raw slug if percent-encoding is malformed.
-  }
-  const normalized = slug.trim().toLowerCase();
-  if (!normalized) return null;
-  return `https://www.linkedin.com/in/${encodeURIComponent(normalized)}/`;
-}
 
 /** Merge one or more PDF byte arrays in order into a single PDF document. */
 export async function mergePdfBytes(parts: Uint8Array[]): Promise<Uint8Array> {
@@ -60,10 +33,10 @@ export async function mergePdfBytes(parts: Uint8Array[]): Promise<Uint8Array> {
  *     its own A4 page, scaled cleanly to fit A4 width/height with margins).
  *   - Remaining pages: every page from LinkedIn's built-in "Save to PDF" document.
  */
-export async function buildCombinedProfilePdf(
+export async function buildCombinedProfilePdfWithMeta(
   pageJpegs: Uint8Array[],
   linkedInPdfBytes: Uint8Array,
-): Promise<Uint8Array> {
+): Promise<{ bytes: Uint8Array; pageCount: number }> {
   if (pageJpegs.length === 0) {
     throw new Error('At least one profile screenshot page is required.');
   }
@@ -89,5 +62,14 @@ export async function buildCombinedProfilePdf(
   const pages = await out.copyPages(linkedInDoc, linkedInDoc.getPageIndices());
   for (const p of pages) out.addPage(p);
 
-  return out.save();
+  const bytes = await out.save();
+  return { bytes, pageCount: out.getPageCount() };
+}
+
+export async function buildCombinedProfilePdf(
+  pageJpegs: Uint8Array[],
+  linkedInPdfBytes: Uint8Array,
+): Promise<Uint8Array> {
+  const { bytes } = await buildCombinedProfilePdfWithMeta(pageJpegs, linkedInPdfBytes);
+  return bytes;
 }

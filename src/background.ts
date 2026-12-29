@@ -10,52 +10,289 @@
 
 import type { OcrResponse } from './offscreen';
 import { enrichWithAi } from './lib/ai';
-import { getAllItems, getItem, getScreenshot, mutateItem, saveItemWithScreenshot } from './lib/db';
+import {
+  getAllItems,
+  getAllProfileSnapshots,
+  getItem,
+  getProfileSnapshotPdf,
+  getProfileSnapshotsByUrl,
+  getScreenshot,
+  mutateItem,
+  saveItemWithScreenshot,
+  saveProfileSnapshotWithPdf,
+  updateProfileSnapshotLastChecked,
+} from './lib/db';
 import { attachScreenshot, createItem, findDuplicateCapture, missingPostCaptureFields, POST_CAPTURE_FIELDS } from './lib/items';
 import { getSettings, isValidAiConfig } from './lib/settings';
 import { autoTagsForItem } from './lib/tags';
-import type { SavedItem, ScreenshotInfo } from './lib/types';
-import { extractCountryFromProfileHtml } from './lib/country';
-import { buildCombinedProfilePdf, canonicalizeProfileUrl } from './lib/profile-pdf';
-import { canonicalizeLinkedInUrl, eligibleFallbackPageUrl, isLinkedInUrl, linkedInActivityUrn, linkedInPostUrlForUrn, truncate } from './lib/utils';
+import type { ProfileSnapshot, ProfileSnapshotSections, SavedItem, ScreenshotInfo } from './lib/types';
+import { countryCodeFromLocation } from './lib/country';
+import {
+  applyAuthorProfileToItem,
+  canonicalProfileKey,
+  extractAuthorProfileFromHtml,
+  isPersonProfileUrl,
+  mergeAuthorProfileData,
+  type AuthorProfileCacheEntry,
+  type AuthorProfileData,
+} from './lib/author-profile';
+import { buildCombinedProfilePdfWithMeta, canonicalizeProfileUrl } from './lib/profile-pdf';
+import { diffProfileSnapshots } from './lib/profile-snapshots';
+import { canonicalizeLinkedInUrl, eligibleFallbackPageUrl, isLinkedInUrl, linkedInActivityUrn, linkedInPostUrlForUrn, truncate, uid } from './lib/utils';
 
 const ALARM_PREFIX = 'postvault.reminder.';
 const NOTIFICATION_PREFIX = 'postvault.reminder.';
 const CONTEXT_MENU_SAVE_SELECTION_ID = 'postvault.save-selection';
-const AUTHOR_COUNTRY_CACHE_KEY = 'postvault.authorCountryCache';
-let lastCountryLookupAt = 0;
+const AUTHOR_PROFILE_CACHE_KEY = 'postvault.authorProfileCache';
+const LEGACY_AUTHOR_COUNTRY_CACHE_KEY = 'postvault.authorCountryCache';
+const AUTHOR_PROFILE_TTL_MS = 7 * 86_400_000;
+const AUTHOR_LOOKUP_MIN_INTERVAL_MS = 2500;
+let lastAuthorLookupAt = 0;
+let authorWorkQueue: Promise<unknown> = Promise.resolve();
+
+/** Serialize cache read-modify-write work for author profile enrichment. */
+function queueAuthorWork<T>(task: () => Promise<T>): Promise<T> {
+  const run = authorWorkQueue.then(task, task);
+  authorWorkQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function readAuthorProfileCache(): Promise<Record<string, AuthorProfileCacheEntry>> {
+  try {
+    const stored = await chrome.storage.local.get(AUTHOR_PROFILE_CACHE_KEY);
+    const raw = stored[AUTHOR_PROFILE_CACHE_KEY];
+    if (!raw || typeof raw !== 'object') return {};
+    const out: Record<string, AuthorProfileCacheEntry> = {};
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object') continue;
+      const entryRaw = value as Record<string, unknown>;
+      const entry: AuthorProfileCacheEntry = {
+        updatedAt: typeof entryRaw.updatedAt === 'number' && Number.isFinite(entryRaw.updatedAt) ? entryRaw.updatedAt : 0,
+      };
+      if (typeof entryRaw.headline === 'string' && entryRaw.headline.trim()) entry.headline = entryRaw.headline.trim().slice(0, 220);
+      if (typeof entryRaw.country === 'string' && entryRaw.country.trim()) entry.country = entryRaw.country.trim().slice(0, 80);
+      if (
+        typeof entryRaw.avatarDataUrl === 'string' &&
+        /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(entryRaw.avatarDataUrl) &&
+        entryRaw.avatarDataUrl.length <= 120_000
+      ) {
+        entry.avatarDataUrl = entryRaw.avatarDataUrl;
+      }
+      out[key] = entry;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+async function readLegacyAuthorCountry(key: string): Promise<string | undefined> {
+  try {
+    const stored = await chrome.storage.local.get(LEGACY_AUTHOR_COUNTRY_CACHE_KEY);
+    const raw = stored[LEGACY_AUTHOR_COUNTRY_CACHE_KEY];
+    if (!raw || typeof raw !== 'object') return undefined;
+    const value = (raw as Record<string, unknown>)[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Fetch a LinkedIn avatar image and store a tiny locally cached JPEG data URL. */
+async function avatarDataUrlFromRemote(rawUrl: string | undefined): Promise<string | undefined> {
+  const url = (rawUrl ?? '').trim();
+  if (!/^https:\/\/[a-z0-9-]+\.licdn\.com\//i.test(url)) return undefined;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const resp = await fetch(url, { credentials: 'include', signal: controller.signal });
+    if (!resp.ok) return undefined;
+    const type = resp.headers.get('content-type') ?? '';
+    if (type && !/^image\//i.test(type)) return undefined;
+    const blob = await resp.blob();
+    if (!blob.size || blob.size > 3_000_000) return undefined;
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const size = 96;
+      const canvas = new OffscreenCanvas(size, size);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return undefined;
+      const side = Math.min(bitmap.width, bitmap.height);
+      const sx = Math.max(0, (bitmap.width - side) / 2);
+      const sy = Math.max(0, (bitmap.height - side) / 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, size, size);
+      ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, size, size);
+      const out = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.84 });
+      if (!out.size || out.size > 48_000) return undefined;
+      return `data:image/jpeg;base64,${bytesToBase64(new Uint8Array(await out.arrayBuffer()))}`;
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchAuthorProfileHtml(profileUrl: string): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const resp = await fetch(profileUrl, { credentials: 'include', signal: controller.signal });
+    return resp.ok ? await resp.text() : '';
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function backfillAuthorProfile(key: string, data: AuthorProfileData): Promise<number> {
+  if (!key) return 0;
+  let updatedCount = 0;
+  const items = await getAllItems();
+  for (const item of items) {
+    if (canonicalProfileKey(item.author.profileUrl) !== key) continue;
+    if (!applyAuthorProfileToItem(item, data)) continue;
+    let changed = false;
+    await mutateItem(item.id, (current) => {
+      const next = applyAuthorProfileToItem(current, data);
+      if (!next) return current;
+      changed = true;
+      return next;
+    });
+    if (changed) {
+      broadcastChange(item.id);
+      updatedCount += 1;
+    }
+  }
+  return updatedCount;
+}
+
+/** Merge author data into the local cache and backfill every post by that author. Call inside queueAuthorWork. */
+async function applyAuthorProfileUpdate(
+  profileUrl: string,
+  incoming: AuthorProfileData,
+  options: { writeCache?: boolean; forceUpdatedAt?: boolean } = {},
+): Promise<{ merged: AuthorProfileData; updatedCount: number }> {
+  const key = canonicalProfileKey(profileUrl);
+  if (!key) return { merged: {}, updatedCount: 0 };
+  const cache = await readAuthorProfileCache();
+  const existing = cache[key];
+  const merged = mergeAuthorProfileData(existing, incoming);
+  const shouldWrite =
+    options.writeCache !== false &&
+    (options.forceUpdatedAt ||
+      !existing ||
+      existing.headline !== merged.headline ||
+      existing.country !== merged.country ||
+      existing.avatarDataUrl !== merged.avatarDataUrl);
+  if (shouldWrite) {
+    cache[key] = { ...merged, updatedAt: Date.now() };
+    try {
+      await chrome.storage.local.set({ [AUTHOR_PROFILE_CACHE_KEY]: cache });
+    } catch {
+      // Backfilling saved posts still helps even if the cache write fails.
+    }
+  }
+  const updatedCount = await backfillAuthorProfile(key, merged);
+  return { merged, updatedCount };
+}
 
 /**
- * Throttled one-time profile lookup (`authorProfileUrl → country`) using the
- * owner's LinkedIn session. Caches the result locally and never blocks saving.
+ * Best-effort, throttled author profile enrichment for a newly saved post:
+ * fetch the person's `/in/` profile once (with the owner's LinkedIn session),
+ * parse the full headline, location/country, and photo, cache it locally, and
+ * backfill every saved post by the same author. Never blocks or fails saving.
  */
-async function resolveAuthorCountryForItem(itemId: string, profileUrl: string | undefined): Promise<void> {
-  if (!profileUrl || !isLinkedInUrl(profileUrl)) return;
-  const key = profileUrl.split(/[?#]/)[0].replace(/\/$/, '').toLowerCase();
-  if (!key) return;
-  try {
-    const stored = await chrome.storage.local.get(AUTHOR_COUNTRY_CACHE_KEY);
-    const cache: Record<string, string> = (stored[AUTHOR_COUNTRY_CACHE_KEY] as Record<string, string>) ?? {};
-    let country = cache[key];
-    if (country === undefined) {
-      const waitMs = Math.max(0, 4000 - (Date.now() - lastCountryLookupAt));
-      if (waitMs > 0) await new Promise((r) => setTimeout(r, waitMs));
-      lastCountryLookupAt = Date.now();
-      const resp = await fetch(profileUrl, { credentials: 'include' });
-      const html = resp.ok ? await resp.text() : '';
-      country = extractCountryFromProfileHtml(html);
-      cache[key] = country;
-      await chrome.storage.local.set({ [AUTHOR_COUNTRY_CACHE_KEY]: cache });
+async function enrichAuthorProfileForItem(
+  profileUrl: string | undefined,
+  seed: { headline?: string; avatarUrl?: string } = {},
+): Promise<void> {
+  const targetUrl = profileUrl?.trim() ?? '';
+  if (!targetUrl || !isPersonProfileUrl(targetUrl)) return;
+  await queueAuthorWork(async () => {
+    try {
+      const key = canonicalProfileKey(targetUrl);
+      if (!key) return;
+      const cache = await readAuthorProfileCache();
+      const existing = cache[key];
+      const fresh = Boolean(existing && Date.now() - existing.updatedAt < AUTHOR_PROFILE_TTL_MS);
+      if (existing && fresh) {
+        const legacyCountry = await readLegacyAuthorCountry(key);
+        const seedAvatar = !existing.avatarDataUrl && seed.avatarUrl ? await avatarDataUrlFromRemote(seed.avatarUrl) : undefined;
+        const incoming: AuthorProfileData = {
+          headline: !existing.headline ? seed.headline : undefined,
+          country: !existing.country && legacyCountry ? legacyCountry : undefined,
+          avatarDataUrl: seedAvatar,
+        };
+        if (incoming.headline || incoming.country || incoming.avatarDataUrl) {
+          await applyAuthorProfileUpdate(targetUrl, incoming);
+        } else {
+          await applyAuthorProfileUpdate(targetUrl, existing, { writeCache: false });
+        }
+        return;
+      }
+
+      const waitMs = Math.max(0, AUTHOR_LOOKUP_MIN_INTERVAL_MS - (Date.now() - lastAuthorLookupAt));
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      lastAuthorLookupAt = Date.now();
+
+      const html = await fetchAuthorProfileHtml(targetUrl);
+      const parsed = extractAuthorProfileFromHtml(html);
+      let avatarDataUrl = parsed.avatarUrl ? await avatarDataUrlFromRemote(parsed.avatarUrl) : undefined;
+      if (!avatarDataUrl && seed.avatarUrl) avatarDataUrl = await avatarDataUrlFromRemote(seed.avatarUrl);
+      const legacyCountry = await readLegacyAuthorCountry(key);
+      await applyAuthorProfileUpdate(
+        targetUrl,
+        {
+          headline: parsed.headline || seed.headline,
+          country: parsed.country || legacyCountry,
+          avatarDataUrl,
+        },
+        { forceUpdatedAt: true },
+      );
+    } catch {
+      // Enrichment is supplementary; keep the saved post as-is on any failure.
     }
-    if (!country) return;
-    await mutateItem(itemId, (current) => ({
-      ...current,
-      author: { ...current.author, country },
-    }));
-    broadcastChange(itemId);
-  } catch {
-    // Omit flag cleanly when lookup fails.
-  }
+  });
+}
+
+/** Cache profile-card data captured from a live `/in/` page and backfill matching posts. */
+async function cacheAuthorProfileFromPage(input: {
+  profileUrl: string;
+  headline?: string;
+  location?: string;
+  country?: string;
+  avatarUrl?: string;
+}): Promise<{ merged: AuthorProfileData; updatedCount: number }> {
+  return queueAuthorWork(async () => {
+    const key = canonicalProfileKey(input.profileUrl);
+    const cache = await readAuthorProfileCache();
+    const existing = cache[key];
+    const country =
+      input.country?.trim() ||
+      (input.location ? countryCodeFromLocation(input.location) : '') ||
+      undefined;
+    let avatarDataUrl: string | undefined;
+    if (input.avatarUrl) {
+      if (existing?.avatarDataUrl && Date.now() - existing.updatedAt < AUTHOR_PROFILE_TTL_MS) {
+        avatarDataUrl = existing.avatarDataUrl;
+      } else {
+        avatarDataUrl = await avatarDataUrlFromRemote(input.avatarUrl);
+      }
+    }
+    return applyAuthorProfileUpdate(
+      input.profileUrl,
+      { headline: input.headline, country, avatarDataUrl },
+      { forceUpdatedAt: true },
+    );
+  });
 }
 
 function configureContextMenus(): void {
@@ -608,6 +845,9 @@ chrome.runtime.onMessage.addListener((
         pageUrl?: unknown;
         profileUrl?: unknown;
         country?: unknown;
+        headline?: unknown;
+        location?: unknown;
+        avatarUrl?: unknown;
         reprocess?: boolean;
         post?: {
           postUrn?: unknown;
@@ -615,6 +855,7 @@ chrome.runtime.onMessage.addListener((
           authorName?: unknown;
           authorHeadline?: unknown;
           authorProfileUrl?: unknown;
+          authorAvatarUrl?: unknown;
           text?: unknown;
           links?: unknown;
           capture?: unknown;
@@ -669,8 +910,9 @@ chrome.runtime.onMessage.addListener((
               ? canonicalizeLinkedInUrl(candidateUrl)
               : '';
           const authorName = typeof captured.authorName === 'string' ? captured.authorName.trim().slice(0, 120) : '';
-          const authorHeadline = typeof captured.authorHeadline === 'string' ? captured.authorHeadline.trim().slice(0, 160) : '';
+          const authorHeadline = typeof captured.authorHeadline === 'string' ? captured.authorHeadline.trim().slice(0, 220) : '';
           const authorProfileUrl = typeof captured.authorProfileUrl === 'string' && isLinkedInUrl(captured.authorProfileUrl) ? captured.authorProfileUrl : undefined;
+          const authorAvatarUrl = typeof captured.authorAvatarUrl === 'string' ? captured.authorAvatarUrl.trim().slice(0, 2000) : '';
           const text = typeof captured.text === 'string' ? captured.text.trim().slice(0, 20_000) : '';
           const links = Array.isArray(captured.links) ? captured.links.filter((link): link is string => typeof link === 'string').slice(0, 40) : [];
           let savedItem = createItem({
@@ -744,7 +986,19 @@ chrome.runtime.onMessage.addListener((
           await saveItemWithScreenshot(savedItem, screenshotRecord);
           // Automatic OCR does not run on full PostVault post screenshots (only on actual image attachments).
           if (authorProfileUrl) {
-            void resolveAuthorCountryForItem(savedItem.id, authorProfileUrl);
+            // Author enrichment is strictly fire-and-forget and runs on a later
+            // macrotask so it can never delay, mutate, or fail this save response.
+            const profileSeed = {
+              headline: authorHeadline || undefined,
+              avatarUrl: authorAvatarUrl || undefined,
+            };
+            setTimeout(() => {
+              try {
+                void enrichAuthorProfileForItem(authorProfileUrl, profileSeed).catch(() => undefined);
+              } catch {
+                // Enrichment is supplementary; ignore any failure.
+              }
+            }, 0);
           }
           broadcastChange(savedItem.id);
           return {
@@ -759,31 +1013,38 @@ chrome.runtime.onMessage.addListener((
       );
     }
 
-    case 'CACHE_AUTHOR_COUNTRY': {
+    case 'CACHE_AUTHOR_PROFILE': {
+      const pageUrl = sender.tab?.url ?? '';
       const profileUrl = typeof message.profileUrl === 'string' ? message.profileUrl.trim() : '';
-      const country = typeof message.country === 'string' ? message.country.trim().toUpperCase() : '';
-      if (!profileUrl || !country || !isLinkedInUrl(profileUrl)) return undefined;
+      if (!isLinkedInUrl(pageUrl) || !isPersonProfileUrl(profileUrl)) return undefined;
+      const headline = typeof message.headline === 'string' ? message.headline.trim().slice(0, 220) : undefined;
+      const location = typeof message.location === 'string' ? message.location.trim().slice(0, 160) : undefined;
+      const country = typeof message.country === 'string' ? message.country.trim().toUpperCase().slice(0, 80) : undefined;
+      const avatarUrl = typeof message.avatarUrl === 'string' ? message.avatarUrl.trim().slice(0, 2000) : undefined;
       return respondAsync(
         (async () => {
-          const key = profileUrl.split(/[?#]/)[0].replace(/\/$/, '').toLowerCase();
-          const stored = await chrome.storage.local.get(AUTHOR_COUNTRY_CACHE_KEY);
-          const cache: Record<string, string> = (stored[AUTHOR_COUNTRY_CACHE_KEY] as Record<string, string>) ?? {};
-          cache[key] = country;
-          await chrome.storage.local.set({ [AUTHOR_COUNTRY_CACHE_KEY]: cache });
-          const all = await getAllItems();
-          let updatedCount = 0;
-          for (const item of all) {
-            const itemKey = (item.author?.profileUrl ?? '').split(/[?#]/)[0].replace(/\/$/, '').toLowerCase();
-            if (itemKey === key && item.author?.country !== country) {
-              await mutateItem(item.id, (current) => ({
-                ...current,
-                author: { ...current.author, country },
-              }));
-              broadcastChange(item.id);
-              updatedCount += 1;
-            }
-          }
-          return { ok: true, country, updatedCount };
+          const { merged, updatedCount } = await cacheAuthorProfileFromPage({
+            profileUrl,
+            headline: headline || undefined,
+            location: location || undefined,
+            country: country || undefined,
+            avatarUrl: avatarUrl || undefined,
+          });
+          return { ok: true, country: merged.country, updatedCount };
+        })(),
+        sendResponse,
+      );
+    }
+
+    case 'CACHE_AUTHOR_COUNTRY': {
+      const pageUrl = sender.tab?.url ?? '';
+      const profileUrl = typeof message.profileUrl === 'string' ? message.profileUrl.trim() : '';
+      const country = typeof message.country === 'string' ? message.country.trim().toUpperCase() : '';
+      if (!isLinkedInUrl(pageUrl) || !profileUrl || !country || !isLinkedInUrl(profileUrl)) return undefined;
+      return respondAsync(
+        (async () => {
+          const { merged, updatedCount } = await cacheAuthorProfileFromPage({ profileUrl, country });
+          return { ok: true, country: merged.country, updatedCount };
         })(),
         sendResponse,
       );
@@ -893,28 +1154,99 @@ chrome.runtime.onMessage.addListener((
     }
 
     case 'ARM_PROFILE_PDF_DOWNLOAD': {
-      return respondAsync(armProfilePdfDownload(), sendResponse);
+      const tabId = sender.tab?.id;
+      const tabCanonical = canonicalizeProfileUrl(sender.tab?.url);
+      const rawUrl = typeof message.profileUrl === 'string' ? message.profileUrl : sender.tab?.url ?? '';
+      const canonical = canonicalizeProfileUrl(rawUrl);
+      if (tabId === undefined || !canonical || (tabCanonical && tabCanonical !== canonical)) {
+        sendResponse({ ok: false, error: 'Open a personal LinkedIn /in/ profile before capturing.' });
+        return undefined;
+      }
+      return respondAsync(armProfilePdfDownload(tabId, canonical), sendResponse);
     }
 
-    case 'MERGE_PROFILE_PDF_SAMPLE': {
+    case 'SAVE_PROFILE_SNAPSHOT': {
       const tab = sender.tab;
+      const tabCanonical = canonicalizeProfileUrl(tab?.url);
       const rawUrl = typeof message.profileUrl === 'string' ? message.profileUrl : tab?.url ?? '';
       const canonical = canonicalizeProfileUrl(rawUrl);
       const rawPages = (message as { pageDataUrls?: unknown }).pageDataUrls;
       const pageDataUrls = Array.isArray(rawPages)
         ? rawPages.filter((u): u is string => typeof u === 'string' && /^data:image\/jpeg;base64,/i.test(u))
         : [];
-      if (!canonical || pageDataUrls.length === 0) {
+      if (tab?.id === undefined || !canonical || (tabCanonical && tabCanonical !== canonical) || pageDataUrls.length === 0) {
         sendResponse({ ok: false, error: 'Open a personal LinkedIn /in/ profile before capturing.' });
         return undefined;
       }
-      return respondAsync(mergeProfilePdfSample(pageDataUrls), sendResponse);
+      const msgPayload = message as {
+        name?: unknown;
+        headline?: unknown;
+        sections?: unknown;
+      };
+      const name = typeof msgPayload.name === 'string' && msgPayload.name.trim() ? msgPayload.name.trim() : 'LinkedIn Profile';
+      const headline = typeof msgPayload.headline === 'string' && msgPayload.headline.trim() ? msgPayload.headline.trim() : undefined;
+      const sections = sanitizeProfileSections(msgPayload.sections);
+      return respondAsync(
+        saveProfileSnapshot({
+          tabId: tab.id,
+          profileUrl: canonical,
+          name,
+          headline,
+          sections,
+          pageDataUrls,
+        }),
+        sendResponse,
+      );
     }
 
-    case 'CANCEL_PROFILE_PDF_SAMPLE': {
-      cancelProfilePdfSample();
+    case 'CANCEL_PROFILE_PDF_CAPTURE': {
+      if (pendingProfilePdf && sender.tab?.id !== undefined && pendingProfilePdf.tabId === sender.tab.id) {
+        cancelProfilePdfCapture('Profile capture was canceled.');
+      }
       sendResponse({ ok: true });
       return undefined;
+    }
+
+    case 'GET_PROFILE_SNAPSHOTS': {
+      if (!isExtensionPageSender(sender)) {
+        sendResponse({ ok: false, error: 'Unauthorized sender.' });
+        return undefined;
+      }
+      if (message.profileUrl !== undefined) {
+        const canonical = typeof message.profileUrl === 'string' ? canonicalizeProfileUrl(message.profileUrl) : null;
+        if (!canonical) {
+          sendResponse({ ok: false, error: 'Invalid LinkedIn profile URL.' });
+          return undefined;
+        }
+        return respondAsync(
+          getProfileSnapshotsByUrl(canonical).then((snapshots) => ({ ok: true, snapshots })),
+          sendResponse,
+        );
+      }
+      return respondAsync(
+        getAllProfileSnapshots().then((snapshots) => ({ ok: true, snapshots })),
+        sendResponse,
+      );
+    }
+
+    case 'GET_PROFILE_SNAPSHOT_PDF': {
+      if (!isExtensionPageSender(sender)) {
+        sendResponse({ ok: false, error: 'Unauthorized sender.' });
+        return undefined;
+      }
+      const id = typeof message.id === 'string' ? message.id : '';
+      if (!id) {
+        sendResponse({ ok: false, error: 'Missing snapshot id.' });
+        return undefined;
+      }
+      return respondAsync(
+        getProfileSnapshotPdf(id).then(async (record) => {
+          if (!record) return { ok: false, error: 'Snapshot PDF not found.' };
+          const bytes = new Uint8Array(await record.blob.arrayBuffer());
+          return { ok: true, id: record.id, bytes: record.bytes, base64: bytesToBase64(bytes) };
+        }),
+        sendResponse,
+      );
     }
 
     default:
@@ -923,15 +1255,99 @@ chrome.runtime.onMessage.addListener((
 });
 
 // ---------------------------------------------------------------------------
-// Spike 1: Full-page profile screenshot + LinkedIn "Save to PDF" merger
+// Profile PDF Snapshot capture + atomic IndexedDB storage
 // ---------------------------------------------------------------------------
 
 interface PendingProfilePdfSession {
+  tabId: number;
+  profileUrl: string;
+  saving: boolean;
   pdfBytesPromise: Promise<Uint8Array>;
+  abort: (reason: string) => void;
   cleanup: () => void;
 }
 
 let pendingProfilePdf: PendingProfilePdfSession | null = null;
+
+function isExtensionPageSender(sender: chrome.runtime.MessageSender): boolean {
+  const originPrefix = chrome.runtime.getURL('');
+  return typeof sender.url === 'string' && sender.url.startsWith(originPrefix);
+}
+
+function optTrimmedString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const t = value.trim();
+  return t || undefined;
+}
+
+function sanitizeProfileSections(raw: unknown): ProfileSnapshotSections {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const experience = Array.isArray(obj.experience)
+    ? obj.experience
+        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+        .map((e) => ({
+          company: optTrimmedString(e.company) ?? '',
+          title: optTrimmedString(e.title) ?? '',
+          ...(optTrimmedString(e.dateRange) ? { dateRange: optTrimmedString(e.dateRange) } : {}),
+          ...(optTrimmedString(e.location) ? { location: optTrimmedString(e.location) } : {}),
+          ...(optTrimmedString(e.description) ? { description: optTrimmedString(e.description) } : {}),
+        }))
+        .filter((e) => e.title || e.company)
+    : [];
+  const education = Array.isArray(obj.education)
+    ? obj.education
+        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+        .map((e) => ({
+          school: optTrimmedString(e.school) ?? '',
+          ...(optTrimmedString(e.degree) ? { degree: optTrimmedString(e.degree) } : {}),
+          ...(optTrimmedString(e.field) ? { field: optTrimmedString(e.field) } : {}),
+          ...(optTrimmedString(e.dates) ? { dates: optTrimmedString(e.dates) } : {}),
+        }))
+        .filter((e) => e.school)
+    : [];
+  const certifications = Array.isArray(obj.certifications)
+    ? obj.certifications
+        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object'))
+        .map((e) => ({
+          name: optTrimmedString(e.name) ?? '',
+          ...(optTrimmedString(e.issuer) ? { issuer: optTrimmedString(e.issuer) } : {}),
+          ...(optTrimmedString(e.dates) ? { dates: optTrimmedString(e.dates) } : {}),
+          ...(optTrimmedString(e.credentialId) ? { credentialId: optTrimmedString(e.credentialId) } : {}),
+        }))
+        .filter((e) => e.name)
+    : [];
+  return { experience, education, certifications };
+}
+
+function isExpectedProfilePdfDownload(item: chrome.downloads.DownloadItem, url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    const looksPdf =
+      item.mime === 'application/pdf' ||
+      /\.pdf(?:$|[?#])/i.test(parsed.pathname) ||
+      /\.pdf$/i.test(item.filename || '') ||
+      /\/ambry\//i.test(parsed.pathname);
+    if (!looksPdf) return false;
+    if (/(^|\.)linkedin\.com$/.test(host) || /(^|\.)licdn\.com$/.test(host)) return true;
+    if ((host === '127.0.0.1' || host === 'localhost') && /\.pdf$/i.test(parsed.pathname)) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isValidPdfBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 5 &&
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46 && // F
+    bytes[4] === 0x2d    // -
+  );
+}
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -945,84 +1361,180 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function cancelProfilePdfSample(): void {
-  if (pendingProfilePdf) {
-    pendingProfilePdf.cleanup();
-    pendingProfilePdf = null;
-  }
+function cancelProfilePdfCapture(reason = 'Profile capture was canceled.', expectedSession?: PendingProfilePdfSession): void {
+  if (!pendingProfilePdf) return;
+  if (expectedSession && pendingProfilePdf !== expectedSession) return;
+  const session = pendingProfilePdf;
+  pendingProfilePdf = null;
+  session.abort(reason);
+  session.cleanup();
 }
 
-async function armProfilePdfDownload(): Promise<{ ok: boolean; error?: string }> {
-  cancelProfilePdfSample();
-  let settled = false;
+async function armProfilePdfDownload(tabId: number, profileUrl: string): Promise<{ ok: boolean; error?: string }> {
+  if (pendingProfilePdf) {
+    return { ok: false, error: 'A profile snapshot capture is already in progress.' };
+  }
+  let downloadIntercepted = false;
+  let promiseSettled = false;
   let resolveBytes!: (bytes: Uint8Array) => void;
   let rejectBytes!: (err: Error) => void;
   const pdfBytesPromise = new Promise<Uint8Array>((resolve, reject) => {
-    resolveBytes = resolve;
-    rejectBytes = reject;
+    resolveBytes = (bytes) => {
+      if (promiseSettled) return;
+      promiseSettled = true;
+      resolve(bytes);
+    };
+    rejectBytes = (err) => {
+      if (promiseSettled) return;
+      promiseSettled = true;
+      reject(err);
+    };
   });
+  pdfBytesPromise.catch(() => undefined);
+
+  const fetchController = new AbortController();
+  let session!: PendingProfilePdfSession;
+
+  const abort = (reason: string) => {
+    fetchController.abort();
+    cleanup();
+    rejectBytes(new Error(reason));
+  };
 
   const onCreated = (item: chrome.downloads.DownloadItem) => {
     const url = item.finalUrl || item.url || '';
-    if (!url || url.startsWith('data:')) return;
-    if (settled) return;
-    settled = true;
-    cleanup();
-    // Cancel LinkedIn's raw Profile.pdf download so the owner only gets the
-    // combined `profile-snapshot-sample.pdf` in Downloads.
+    if (!url || url.startsWith('data:') || !isExpectedProfilePdfDownload(item, url)) return;
+    if (downloadIntercepted) return;
+    downloadIntercepted = true;
+    chrome.downloads.onCreated.removeListener(onCreated);
+    // Cancel LinkedIn's raw Profile.pdf download so it never clutters Downloads.
     void chrome.downloads.cancel(item.id).catch(() => undefined);
     void chrome.downloads.erase({ id: item.id }).catch(() => undefined);
-    void fetch(url, { credentials: 'include' })
+    void fetch(url, { credentials: 'include', signal: fetchController.signal })
       .then(async (resp) => {
         if (!resp.ok) throw new Error(`Could not fetch LinkedIn PDF (HTTP ${resp.status}).`);
-        return new Uint8Array(await resp.arrayBuffer());
+        const bytes = new Uint8Array(await resp.arrayBuffer());
+        if (!isValidPdfBytes(bytes)) {
+          throw new Error('LinkedIn did not return a valid PDF document.');
+        }
+        return bytes;
       })
-      .then(resolveBytes)
-      .catch((err) => rejectBytes(err instanceof Error ? err : new Error(String(err))));
+      .then((bytes) => {
+        clearTimeout(downloadTimer);
+        resolveBytes(bytes);
+      })
+      .catch((err) => {
+        rejectBytes(err instanceof Error ? err : new Error(String(err)));
+        cancelProfilePdfCapture('LinkedIn PDF download failed.', session);
+      });
   };
 
-  const timer = setTimeout(() => {
-    if (settled) return;
-    settled = true;
-    cleanup();
-    rejectBytes(new Error('Timed out waiting for LinkedIn "Save to PDF" download.'));
+  const onTabRemoved = (removedTabId: number) => {
+    if (removedTabId === tabId) {
+      cancelProfilePdfCapture('Profile tab was closed during capture.', session);
+    }
+  };
+
+  const onTabUpdated = (updatedTabId: number, changeInfo: chrome.tabs.OnUpdatedInfo) => {
+    if (updatedTabId !== tabId) return;
+    if (typeof changeInfo.url === 'string' && canonicalizeProfileUrl(changeInfo.url) !== profileUrl) {
+      cancelProfilePdfCapture('Navigated away from the LinkedIn profile during capture.', session);
+    }
+  };
+
+  // Download-wait timeout (cleared once LinkedIn's PDF fetch succeeds so long visual captures don't abort).
+  const downloadTimer = setTimeout(() => {
+    cancelProfilePdfCapture('Timed out waiting for LinkedIn "Save to PDF" download.', session);
   }, 30_000);
 
+  // Overall session safety timeout so an abandoned capture never locks future saves indefinitely.
+  const sessionTimer = setTimeout(() => {
+    cancelProfilePdfCapture('Profile snapshot capture timed out.', session);
+  }, 180_000);
+
   const cleanup = () => {
-    clearTimeout(timer);
+    clearTimeout(downloadTimer);
+    clearTimeout(sessionTimer);
     chrome.downloads.onCreated.removeListener(onCreated);
+    chrome.tabs.onRemoved.removeListener(onTabRemoved);
+    chrome.tabs.onUpdated.removeListener(onTabUpdated);
   };
 
   chrome.downloads.onCreated.addListener(onCreated);
-  pendingProfilePdf = { pdfBytesPromise, cleanup };
+  chrome.tabs.onRemoved.addListener(onTabRemoved);
+  chrome.tabs.onUpdated.addListener(onTabUpdated);
+  session = { tabId, profileUrl, saving: false, pdfBytesPromise, abort, cleanup };
+  pendingProfilePdf = session;
   return { ok: true };
 }
 
-async function mergeProfilePdfSample(
-  pageDataUrls: string[],
-): Promise<{ ok: boolean; filename?: string; visualPages?: number; error?: string }> {
+async function saveProfileSnapshot(input: {
+  tabId: number;
+  profileUrl: string;
+  name: string;
+  headline?: string;
+  sections: ProfileSnapshotSections;
+  pageDataUrls: string[];
+}): Promise<{ ok: boolean; unchanged?: boolean; snapshot?: ProfileSnapshot; error?: string }> {
   const session = pendingProfilePdf;
-  if (!session) return { ok: false, error: 'No profile PDF capture is in progress.' };
+  if (!session || session.saving || session.tabId !== input.tabId || session.profileUrl !== input.profileUrl) {
+    return { ok: false, error: 'No matching profile snapshot capture is in progress for this tab.' };
+  }
+  session.saving = true;
   try {
     const linkedInPdfBytes = await session.pdfBytesPromise;
+
+    // Option A: If Experience, Education, and Licenses & Certifications are unchanged
+    // relative to the latest saved snapshot for this profile, keep the existing PDF
+    // and only update `lastCheckedAt` to avoid storing duplicate PDF blobs.
+    const existing = await getProfileSnapshotsByUrl(input.profileUrl);
+    const latest = existing[0];
+    if (latest) {
+      const candidate: ProfileSnapshot = { ...latest, sections: input.sections };
+      const diff = diffProfileSnapshots(latest, candidate);
+      if (!diff.hasChanges) {
+        const updated = (await updateProfileSnapshotLastChecked(latest.id, Date.now())) ?? latest;
+        void chrome.runtime
+          .sendMessage({ type: 'PROFILE_SNAPSHOTS_UPDATED', snapshotId: updated.id, profileUrl: input.profileUrl })
+          .catch(() => undefined);
+        return { ok: true, unchanged: true, snapshot: updated };
+      }
+    }
+
     const pageJpegs: Uint8Array[] = [];
-    for (const dataUrl of pageDataUrls) {
+    for (const dataUrl of input.pageDataUrls) {
       const blob = dataUrlToBlob(dataUrl);
       pageJpegs.push(new Uint8Array(await blob.arrayBuffer()));
     }
-    const combined = await buildCombinedProfilePdf(pageJpegs, linkedInPdfBytes);
-    const dataUrl = `data:application/pdf;base64,${bytesToBase64(combined)}`;
-    const filename = 'profile-snapshot-sample.pdf';
-    await chrome.downloads.download({
-      url: dataUrl,
-      filename,
-      conflictAction: 'uniquify',
-      saveAs: false,
+    const { bytes: combined, pageCount } = await buildCombinedProfilePdfWithMeta(pageJpegs, linkedInPdfBytes);
+    const id = uid();
+    const capturedAt = Date.now();
+    const pdfBlob = new Blob([combined.buffer.slice(combined.byteOffset, combined.byteOffset + combined.byteLength) as ArrayBuffer], {
+      type: 'application/pdf',
     });
-    return { ok: true, filename, visualPages: pageJpegs.length };
+    const snapshot: ProfileSnapshot = {
+      id,
+      profileUrl: input.profileUrl,
+      name: input.name,
+      ...(input.headline ? { headline: input.headline } : {}),
+      capturedAt,
+      pageCount,
+      pdfBytes: combined.byteLength,
+      sections: input.sections,
+    };
+    await saveProfileSnapshotWithPdf(snapshot, {
+      id,
+      mime: 'application/pdf',
+      bytes: combined.byteLength,
+      blob: pdfBlob,
+    });
+    void chrome.runtime
+      .sendMessage({ type: 'PROFILE_SNAPSHOTS_UPDATED', snapshotId: id, profileUrl: input.profileUrl })
+      .catch(() => undefined);
+    return { ok: true, unchanged: false, snapshot };
   } catch (error) {
     return { ok: false, error: errorMessage(error) };
   } finally {
-    cancelProfilePdfSample();
+    cancelProfilePdfCapture('Profile capture finished.', session);
   }
 }

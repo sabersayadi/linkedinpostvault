@@ -21,7 +21,10 @@ export interface Author {
   name: string;
   headline?: string;
   profileUrl?: string;
+  /** Country name or ISO-2 code used to render a flag beside the author name. */
   country?: string;
+  /** Locally cached, downscaled author photo as a data URL. */
+  avatarDataUrl?: string;
 }
 
 export interface Task {
@@ -164,3 +167,50 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export const RECENT_ITEM_TTL = 1000 * 60 * 60 * 24 * 30;
+
+export interface ProfileExperienceEntry {
+  company: string;
+  title: string;
+  dateRange?: string;
+  location?: string;
+  description?: string;
+}
+
+export interface ProfileEducationEntry {
+  school: string;
+  degree?: string;
+  field?: string;
+  dates?: string;
+}
+
+export interface ProfileCertificationEntry {
+  name: string;
+  issuer?: string;
+  dates?: string;
+  credentialId?: string;
+}
+
+export interface ProfileSnapshotSections {
+  experience: ProfileExperienceEntry[];
+  education: ProfileEducationEntry[];
+  certifications: ProfileCertificationEntry[];
+}
+
+export interface ProfileSnapshot {
+  id: string;
+  profileUrl: string;
+  name: string;
+  headline?: string;
+  capturedAt: number;
+  lastCheckedAt?: number;
+  pageCount: number;
+  pdfBytes: number;
+  sections: ProfileSnapshotSections;
+}
+
+export interface ProfileSnapshotPdfRecord {
+  id: string;
+  mime: 'application/pdf';
+  bytes: number;
+  blob: Blob;
+}

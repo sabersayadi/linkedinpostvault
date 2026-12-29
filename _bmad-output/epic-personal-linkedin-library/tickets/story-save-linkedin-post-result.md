@@ -52,16 +52,17 @@ Selected level: medium. The parent completed an independent integrated review. I
 | ID | Result | Evidence / status |
 | --- | --- | --- |
 | REQ-03, REQ-07 | Automated pass | Save-first capture and `missing: source URL` feedback verified by E2E; source URL is never constructed. |
-| REQ-22 | Automated pass; **live pass** | Click saves immediately with URL lookup disabled; E2E asserts `Saved; missing: source URL.` and stored empty URL. Owner confirmed live on LinkedIn with build `0.1.6`. |
+| REQ-22 | Automated pass (`0.1.18`; earlier live pass `0.1.6`) | Click captures available fields before menu interaction, resolves any real URL inside the gesture before the screenshot (bounded 1.8s), and still saves with `missing: source URL` on failure. E2E step 04 now asserts complete save + resolved URL; owner confirmed earlier save-first build live in `0.1.6`, live check of the new pre-screenshot timing pending. |
 | REQ-23 | Automated pass | Drawer `#drawer-url` edits and persists a valid http(s) source URL; invalid input is rejected; unit tests cover normalization. |
 | REQ-24 | Automated pass | Unit tests prove two URL-less posts with different author/text do not collide; same author + text matches. |
 | REQ-25, REQ-26 | Automated pass (`0.1.7`) | Build `0.1.7` adds `Save selection to PostVault` right-click menu (`contextMenus` permission) and `eligibleFallbackPageUrl` (`/posts/` and `/feed/update/` only); unit + E2E pass. |
 | REQ-27, REQ-28 | Automated pass; **live pass** (`0.1.9`) | Build `0.1.9` (`2b7261e`) isolates LinkedIn selectors/page reading in `src/linkedin/adapter.ts`, moves selector-free save client to `src/linkedin/save.ts`, fixes direct `/posts/...` pages, and logs failing step names without post text. Verified live in Chrome. |
-| REQ-29, REQ-30 | Automated pass; **live pass** (`0.1.10`) | Build `0.1.10` (`f223dd2`) restores post-save URL enrichment (page address → card link → "Copy link to post" including `https://lnkd.in/p/...`, 3s timeout, menu closed) and adds clickable drawer Source URL. Verified live in Chrome on feed and direct `/posts/...` page. |
+| REQ-29, REQ-30 | Automated pass (`0.1.18`; earlier live pass `0.1.10`) | Build `0.1.10` (`f223dd2`) restored post-save URL enrichment and clickable drawer Source URL (verified live on feed and direct `/posts/...` page). Build `0.1.18` moves resolution inside the click gesture before the stitched screenshot (1.8s bound, re-find live card, `console.info` on skipped steps) with post-save enrichment as fallback; main E2E expects real resolved URLs and typed `missing` only when truly absent. Owner live check pending. |
 | REQ-31 | Unverified / not built | Sanitized real-markup fixtures are `postvault-fix-v2` Step 5 and require owner-provided HTML. |
 
 ## NOT VERIFIED
 
 - Authenticated, live LinkedIn DOM behavior and the owner-run Chrome walkthrough (OKR-1).
-- `postvault-fix-v2` Step 1 live check: saving a real feed post with URL lookup disabled; Steps 2–5 are not built.
+- `postvault-fix-v2` Step 5: sanitized real-markup fixtures are not built and require owner-provided HTML.
+- Owner live Chrome check of the `0.1.18` pre-screenshot URL resolution timing and detached author enrichment; earlier Steps 1–4 live checks/automated passes are recorded above.
 - LinkedIn's current expanded-post UI variants beyond the representative visible-text fixture.

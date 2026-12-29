@@ -24,7 +24,7 @@ The owner sees up to 10 recently saved posts in a compact list inside the side p
 
 ## Requirements
 
-- **REQ-17 — Recent saves list:** WHEN saved posts exist and the owner opens the side panel, the extension shall show a compact newest-first list of up to 10 recent posts with author, short excerpt, save time, and a low-resolution screenshot thumbnail when the post has a screenshot (screenshot indicator fallback when it does not), and let the owner open a listed post in the dashboard drawer.
+- **REQ-17 — Recent saves list:** WHEN saved posts or saved profile snapshots exist and the owner opens the side panel, the extension shall show a compact newest-first list of up to 10 recent items: saved posts with author, short excerpt, save time, and a low-resolution screenshot thumbnail when available (screenshot indicator fallback otherwise) that open in the dashboard drawer, plus saved profile snapshots clearly marked as Profile PDF that open in the dashboard Profiles view.
 - **REQ-18 — Capture confirmation notice:** WHEN an inline save succeeds, the extension shall show a transient floating notice at the top-right of the LinkedIn page identifying the saved post's author (for example, `Post by "Maya Chen" was captured`), falling back to `Post captured` when no author is available.
 
 ## Invariants & Boundaries
@@ -67,3 +67,4 @@ Verify: In Chrome on LinkedIn, save a post from the inline button and confirm th
 - The owner performs the real-LinkedIn walkthrough with their own Chrome session.
 
 - Changed in 0.1.3: the confirmation notice timing was shortened to 2 seconds visible plus a 0.25-second fade per owner confirmation (see Story 6).
+- Built: 2026-12-29 — Version `0.1.18` extends the Recent saves list to include saved profile snapshots alongside posts (REQ-22): newest-first combined cap 10, `Profile PDF` badge, click opens `dashboard.html?view=profiles&snapshot=<id>`, and live-refreshes on `PROFILE_SNAPSHOTS_UPDATED`.

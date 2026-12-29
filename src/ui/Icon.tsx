@@ -44,6 +44,7 @@ export type IconName =
   | 'wand'
   | 'sun'
   | 'moon'
+  | 'user'
   | 'linkedin';
 
 const ICONS: Record<Exclude<IconName, 'sparkles' | 'bookmarkFill' | 'linkedin'>, ReactNode> = {
@@ -213,6 +214,12 @@ const ICONS: Record<Exclude<IconName, 'sparkles' | 'bookmarkFill' | 'linkedin'>,
     </>
   ),
   moon: <path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8z" />,
+  user: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
+    </>
+  ),
 };
 
 const FILLED = new Set<IconName>(['sparkles', 'bookmarkFill', 'linkedin']);

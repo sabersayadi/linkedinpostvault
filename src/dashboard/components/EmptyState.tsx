@@ -2,9 +2,7 @@ import { Icon, type IconName } from '../../ui/Icon';
 
 interface EmptyStateProps {
   welcome: boolean;
-  busy: 'demo' | null;
   onOpenLinkedIn: () => void;
-  onTryDemo: () => void;
   onDismissWelcome: () => void;
 }
 
@@ -29,7 +27,7 @@ const STEPS: Array<{ n: string; icon: IconName; title: string; body: string }> =
   },
 ];
 
-export function EmptyState({ welcome, busy, onOpenLinkedIn, onTryDemo }: EmptyStateProps) {
+export function EmptyState({ welcome, onOpenLinkedIn }: EmptyStateProps) {
   return (
     <div className="empty">
       <div className="empty-hero">
@@ -48,9 +46,6 @@ export function EmptyState({ welcome, busy, onOpenLinkedIn, onTryDemo }: EmptySt
         <div className="empty-actions">
           <button type="button" className="btn btn-primary btn-lg" onClick={onOpenLinkedIn}>
             <Icon name="linkedin" size={17} /> Open LinkedIn to start saving
-          </button>
-          <button type="button" className="btn btn-secondary btn-lg" onClick={onTryDemo} disabled={busy !== null}>
-            {busy === 'demo' ? <span className="spinner" /> : <Icon name="sparkles" size={16} />} {busy === 'demo' ? 'Building demo library…' : 'Try it with demo data'}
           </button>
         </div>
         <p className="empty-note">

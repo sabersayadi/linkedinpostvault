@@ -24,7 +24,26 @@ project's pre-stable convention below.
 
 ## [Unreleased]
 
-_Nothing unreleased yet._
+_No unreleased changes yet._
+
+## [0.1.18] - 2026-12-29
+
+### Added
+
+- **Profile PDF snapshots (Stories 2 & 3, REQ-02–REQ-22):** a floating **Save Profile Snapshot** action on LinkedIn `/in/<slug>/` profiles captures the active profile column top-to-bottom (excluding the top bar, right rail, footer, and PostVault controls), merges those visual A4 pages with LinkedIn's own **Save to PDF** selectable-text export via `pdf-lib`, and stores the PDF plus structured Experience (including nested roles), Education, and Licenses & Certifications entries atomically in local IndexedDB. Each save shows progress and a profile-named confirmation; failed or canceled captures leave no snapshot and restore the page. Re-saving a profile with unchanged Experience, Education, and Licenses & Certifications keeps the existing PDF and updates `lastCheckedAt` instead of storing a duplicate blob (headline-only edits do not create a new snapshot).
+- **Profiles dashboard view:** snapshots are grouped by canonical profile URL newest-first, searchable by profile name or headline, openable and downloadable with safe `YYYY-MM-DD-HHmmss` filenames, deletable one at a time with recomputed diffs, and comparable across consecutive snapshots with Added / Changed / Removed entries or “No changes detected”. Each profile shows its matching saved-post count and links to the Posts view filtered by that author; the side-panel Recent saves list now includes saved profile snapshots alongside posts. Removed the **Try it with demo data** button from the dashboard empty state.
+- **Author profile enrichment + display:** saved posts capture the author's profile URL, feed headline, and avatar URL. One throttled background lookup per canonical `/in/` author profile fetches the full headline, location-based country flag, and profile photo, caches a resized JPEG data URL locally in `postvault.authorProfileCache` (with legacy country-cache migration and backfill of existing posts by that author). Passive visits to `/in/` profile pages also cache the top-card name, headline, location/country, and photo. Dashboard cards, the Detail Drawer, and side-panel Recent saves show the cached photo (initials fallback), country flag beside the name, and full headline under the name in cards and the drawer. Author enrichment is strictly fire-and-forget after the save response and can never delay, mutate, or fail a post save.
+
+### Changed
+
+- Sidebar label **Library** renamed to **Saved posts**; the dashboard now has a **Profiles** view with a saved-profile count.
+
+### Fixed
+
+- **Save reliability and source URL timing:** the inline save extracts author, text, links, and URN before touching LinkedIn's post menu, resolves the real permalink inside the click gesture before the stitched screenshot (bounded to 1.8s, non-fatal on timeout/failure), re-finds the live card if LinkedIn re-renders after the menu action, and keeps post-save URL enrichment as a fallback. This restores the source URL on cards when “Copy link to post” previously ran after the screenshot gesture had lost user activation.
+- Deadline detection now recognizes wording such as **“Registration closes 25 January 2027”** (optional subject + `closes` without requiring `on`/`by`).
+- Reduced extension-console noise by logging skipped URL resolution via `console.info` instead of `console.warn`.
+- The dashboard sidebar now scrolls on short viewports so all navigation items, the tip, Settings, and the theme toggle stay reachable.
 
 ## [0.1.17] - 2026-12-28
 
@@ -61,7 +80,7 @@ _Nothing unreleased yet._
 
 ### Changed
 
-- Stopped running automatic on-device OCR on the full PostVault post screenshot; `attachScreenshot` sets `ocr.status = 'skipped'` and inline captures no longer auto-queue full-screenshot OCR (manual re-run remains available in the drawer).
+- Stopped running automatic on-device OCR on the full PostVault post screenshot and removed the drawer OCR panel; `attachScreenshot` sets `ocr.status = 'skipped'` and inline captures no longer auto-queue full-screenshot OCR. The on-device OCR pipeline and stored OCR text remain available for future attachment-scoped OCR.
 
 ## [0.1.11] - 2026-12-28
 

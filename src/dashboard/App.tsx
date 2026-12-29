@@ -2,9 +2,9 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { Icon, BrandMark } from '../ui/Icon';
 import { extractPostDeadline } from '../lib/deadlines';
 import { assignedCategories } from '../lib/categories';
-import { deleteItem, getAllItems } from '../lib/db';
-import { seedDemoData } from '../lib/demo';
+import { deleteItem, deleteProfileSnapshot, getAllItems, getAllProfileSnapshots } from '../lib/db';
 import { onRuntimeMessage, sendMessage } from '../lib/messages';
+import { groupProfileSnapshots } from '../lib/profile-snapshots';
 import {
   collectTagStats,
   highlightTerms as getHighlightTerms,
@@ -14,13 +14,14 @@ import {
   type LibrarySort,
 } from '../lib/search';
 import { getSettings } from '../lib/settings';
-import { DEFAULT_SETTINGS, type SavedCategory, type SavedItem, type Settings } from '../lib/types';
+import { DEFAULT_SETTINGS, type ProfileSnapshot, type SavedCategory, type SavedItem, type Settings } from '../lib/types';
 import { formatDateTime, truncate } from '../lib/utils';
 import { persistItem, setReminder, setTaskDone, snoozeReminder } from './actions';
 import { DetailDrawer } from './components/DetailDrawer';
 import { EmptyState } from './components/EmptyState';
 import { LibraryView } from './components/LibraryView';
 import { ConfirmDialog, Lightbox, Toasts, type ConfirmRequest, type LightboxState, type Toast } from './components/Overlays';
+import { ProfilesView } from './components/ProfilesView';
 import { RemindersView } from './components/RemindersView';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar, type View } from './components/Sidebar';
@@ -39,6 +40,8 @@ function openLinkedIn(): void {
 
 export default function App() {
   const [items, setItems] = useState<SavedItem[] | null>(null);
+  const [profileSnapshots, setProfileSnapshots] = useState<ProfileSnapshot[]>([]);
+  const [highlightedSnapshotId, setHighlightedSnapshotId] = useState<string | null>(null);
   const [view, setView] = useState<View>('library');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LibraryFilter>('all');
@@ -52,7 +55,6 @@ export default function App() {
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [demoBusy, setDemoBusy] = useState<'demo' | null>(null);
 
   const searchRef = useRef<HTMLInputElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -95,8 +97,9 @@ export default function App() {
 
   const reloadAll = useCallback(async () => {
     try {
-      const all = await getAllItems();
+      const [all, snaps] = await Promise.all([getAllItems(), getAllProfileSnapshots()]);
       setItems(all);
+      setProfileSnapshots(snaps);
       setSelectedId((current) => (current && all.some((item) => item.id === current) ? current : null));
     } catch (error) {
       setItems((current) => current ?? []);
@@ -108,17 +111,22 @@ export default function App() {
     let cancelled = false;
     const params = new URLSearchParams(window.location.search);
     const itemParam = params.get('item');
+    const viewParam = params.get('view');
+    const snapshotParam = params.get('snapshot');
     if (params.get('welcome') === '1') setWelcome(true);
-    if (itemParam || params.has('welcome')) {
+    if (viewParam === 'profiles') setView('profiles');
+    if (snapshotParam) setHighlightedSnapshotId(snapshotParam);
+    if (itemParam || params.has('welcome') || viewParam || snapshotParam) {
       // Clean the address bar so a refresh doesn't reopen the drawer.
       window.history.replaceState(null, '', window.location.pathname);
     }
 
     void (async () => {
       try {
-        const all = await getAllItems();
+        const [all, snaps] = await Promise.all([getAllItems(), getAllProfileSnapshots()]);
         if (cancelled) return;
         setItems(all);
+        setProfileSnapshots(snaps);
         if (itemParam && all.some((item) => item.id === itemParam)) setSelectedId(itemParam);
       } catch (error) {
         if (cancelled) return;
@@ -138,7 +146,12 @@ export default function App() {
     chrome.storage.onChanged.addListener(onStorageChanged);
 
     const unsubscribe = onRuntimeMessage((message) => {
-      if (message.type !== 'ITEM_CHANGED' || typeof message.id !== 'string') return;
+      if (
+        (message.type !== 'ITEM_CHANGED' || typeof message.id !== 'string') &&
+        message.type !== 'PROFILE_SNAPSHOTS_UPDATED'
+      ) {
+        return;
+      }
       if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
       // Coalesce bursts (OCR finishing then AI finishing) into one refresh.
       reloadTimerRef.current = setTimeout(() => {
@@ -214,6 +227,7 @@ export default function App() {
   const counts = useMemo(
     () => ({
       library: allItems.length,
+      profiles: groupProfileSnapshots(profileSnapshots).length,
       deadlines: allItems.filter((item) => Boolean(extractPostDeadline(item.text))).length,
       tasks: allItems.filter((item) => item.task?.title && !item.task.done).length,
       reminders: allItems.filter((item) => item.reminderAt && !item.reminderNotifiedAt && item.reminderAt > Date.now()).length,
@@ -223,7 +237,7 @@ export default function App() {
       jobs: allItems.filter((item) => assignedCategories(item).includes('Job Opportunity')).length,
       events: allItems.filter((item) => assignedCategories(item).includes('Event')).length,
     }),
-    [allItems],
+    [allItems, profileSnapshots],
   );
   const selectedItem = useMemo(
     () => (selectedId ? allItems.find((item) => item.id === selectedId) ?? null : null),
@@ -392,18 +406,27 @@ export default function App() {
     void sendMessage({ type: 'RESCHEDULE_REMINDERS' });
   }, [reloadAll]);
 
-  const handleTryDemo = useCallback(async () => {
-    setDemoBusy('demo');
-    try {
-      const count = await seedDemoData();
-      await handleDataChanged();
-      pushToast(`Added ${count} demo items with screenshots, OCR text, tasks and reminders. Search them from the library.`, 'success');
-    } catch (error) {
-      pushToast(`Couldn’t add demo data: ${errorMessage(error)}`, 'error');
-    } finally {
-      setDemoBusy(null);
-    }
-  }, [handleDataChanged, pushToast]);
+  const handleDeleteProfileSnapshot = useCallback(
+    async (snapshot: ProfileSnapshot) => {
+      try {
+        await deleteProfileSnapshot(snapshot.id);
+        setProfileSnapshots((current) => current.filter((s) => s.id !== snapshot.id));
+        pushToast(`Deleted profile snapshot for ${snapshot.name}.`, 'info');
+      } catch (error) {
+        pushToast(`Couldn’t delete snapshot: ${errorMessage(error)}`, 'error');
+      }
+    },
+    [pushToast],
+  );
+
+  const handleFilterPostsByAuthor = useCallback((authorName: string) => {
+    setActiveTag(null);
+    setFilter('all');
+    setSortChoice(null);
+    setQuery(authorName);
+    setView('library');
+    scrollMainTop();
+  }, []);
 
   // ----- Render ------------------------------------------------------------
 
@@ -429,8 +452,18 @@ export default function App() {
           </div>
         )}
 
-        {isEmpty ? (
-          <EmptyState welcome={welcome} busy={demoBusy} onOpenLinkedIn={openLinkedIn} onTryDemo={() => void handleTryDemo()} onDismissWelcome={dismissWelcome} />
+        {view === 'profiles' ? (
+          <ProfilesView
+            snapshots={profileSnapshots}
+            allItems={allItems}
+            highlightedSnapshotId={highlightedSnapshotId}
+            onClearHighlight={() => setHighlightedSnapshotId(null)}
+            onDeleteSnapshot={handleDeleteProfileSnapshot}
+            onFilterPostsByAuthor={handleFilterPostsByAuthor}
+            onToast={pushToast}
+          />
+        ) : isEmpty ? (
+          <EmptyState welcome={welcome} onOpenLinkedIn={openLinkedIn} onDismissWelcome={dismissWelcome} />
         ) : (
           <>
             {(view === 'library' || view === 'deadlines' || activeCategory) && (

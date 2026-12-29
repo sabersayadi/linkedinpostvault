@@ -53,3 +53,7 @@ Selected level: medium. The parent completed an independent integrated review. I
 
 - Authenticated, live LinkedIn behavior and the owner-run Chrome walkthrough (OKR-1 / REQ-13).
 - Category-rule precision across a broad set of real posts; tests cover representative rule matches, not a production corpus.
+
+## Later update — version `0.1.4` (2026-12-27)
+
+- Added the fourth deterministic local category **Event** (events, webinars, conferences, meetups, summits, workshops, RSVP, live sessions) alongside Learning, Action/Task, and Job Opportunity; available in the detail drawer and dashboard sidebar. The earlier v1 three-category ruling is superseded by this addition; custom/renamed categories remain out of scope.

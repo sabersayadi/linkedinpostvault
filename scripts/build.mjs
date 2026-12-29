@@ -95,8 +95,8 @@ async function main() {
   });
   await build({
     ...shared,
-    entryPoints: [path.join(root, 'src/profile-pdf-sample.ts')],
-    outfile: path.join(dist, 'profile-pdf-sample.js'),
+    entryPoints: [path.join(root, 'src/profile-snapshot.ts')],
+    outfile: path.join(dist, 'profile-snapshot.js'),
     format: 'iife',
   });
   await build({
@@ -119,7 +119,7 @@ async function main() {
   await writeFile(path.join(dist, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   await copyVendor();
 
-  const files = ['background.js', 'content.js', 'offscreen.js', 'assets/dashboard.js', 'assets/dashboard.css', 'assets/sidepanel.js', 'assets/sidepanel.css'];
+  const files = ['background.js', 'content.js', 'profile-snapshot.js', 'offscreen.js', 'assets/dashboard.js', 'assets/dashboard.css', 'assets/sidepanel.js', 'assets/sidepanel.css'];
   console.log(`Built extension in ${Date.now() - t0}ms → dist/`);
   for (const file of files) {
     try {

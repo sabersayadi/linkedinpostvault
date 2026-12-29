@@ -28,3 +28,7 @@ Implemented Story 5 on top of the built inline capture flow. The side panel now 
 ## NOT VERIFIED
 
 - Owner-run real LinkedIn walkthrough of the side-panel recent list and top-right notice wording/timing in the authenticated Chrome session.
+
+## Later update — version `0.1.18` (2026-12-29)
+
+- Recent saves now merges saved posts and saved profile PDF snapshots newest-first (cap 10), marks profile rows with a `Profile PDF` badge, opens profile rows in the dashboard Profiles view, and live-refreshes on profile snapshot changes (REQ-22). Verified by `tests/e2e-profile.mjs` (16/16 including REQ-22 side-panel rows) and combined recent-save unit tests.

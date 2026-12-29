@@ -8,8 +8,9 @@
  *   2. The real side panel opens beside the page as a minimal connection-status
  *      launcher and shows the extension version; inline saves capture post text,
  *      resolved outbound links and a cropped screenshot.
- *   3. Background OCR (Tesseract.js in an offscreen document) reads the screenshot,
- *      auto-tags update from OCR text and the dashboard refreshes.
+ *   3. Automatic full-screenshot OCR is skipped on save; a manual re-run indexes
+ *      the screenshot via Tesseract.js in an offscreen document, updates OCR
+ *      auto-tags, and the dashboard refreshes.
  *   4. A reminder alarm is scheduled in the service worker.
  *   5. A second inline-saved post flows into the dashboard, which live-refreshes.
  *   6. The dashboard drawer shows post text, screenshot/OCR, notes, links and
@@ -445,7 +446,7 @@ async function main() {
       page.evaluate(
         () =>
           new Promise((resolve, reject) => {
-            const request = indexedDB.open('postvault', 1);
+            const request = indexedDB.open('postvault');
             request.onerror = () => reject(request.error ?? new Error('IDB open failed'));
             request.onsuccess = () => {
               const db = request.result;
@@ -609,10 +610,10 @@ async function main() {
       await step('Inline Save to PostVault captures post text, resolved links and a cropped screenshot', async () => {
         await linkedinPage.bringToFront();
         const mayaCard = await clickInlineSave('Maya Chen');
-        await pollUntil(async () => (await inlineStatus(mayaCard)).includes('Saved; missing: source URL.'), 'inline save reports success with only the source URL missing', { timeout: 15_000 });
+        await pollUntil(async () => (await inlineStatus(mayaCard)).includes('Saved to your local library.'), 'inline save reports a complete save with its resolved source URL', { timeout: 15_000 });
         const statusText = await inlineStatus(mayaCard);
         assert(!/Screenshot unavailable/i.test(statusText), `inline save did not report a missing screenshot (${statusText})`);
-        assert(!/post text|author|outbound links/i.test(statusText), `Step 1 save keeps text, author and links (${statusText})`);
+        assert(!/post text|author|outbound links|source URL/i.test(statusText), `inline save keeps text, author, URL and links (${statusText})`);
 
         const saved = await pollUntil(
           async () => {
@@ -627,8 +628,8 @@ async function main() {
         assertEqual(item.author.headline, 'Head of Product at Northstar Labs', 'author headline');
         assertEqual(item.author.profileUrl, 'https://www.linkedin.com/in/maya-chen/', 'author profile URL');
         assertEqual(item.kind, 'post', 'kind');
-        assertEqual(item.url, '', 'Step 1 does not resolve or fabricate a source URL before saving');
-        assertEqual(item.postUrn ?? '', '', 'Step 1 saves without a post URN');
+        assertEqual(item.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000001/', 'pre-screenshot URL resolution stores the real post URL');
+        assertEqual(item.postUrn ?? '', 'urn:li:activity:7410000000000000001', 'pre-screenshot URL resolution derives the activity URN');
         assert(item.text.includes('Pricing experiments taught us more about activation'), 'full post text captured');
         assert(item.text.includes('A lesson for next steps'), 'post text keeps the complete ending');
         assert(!item.text.includes('COMMENT TEXT'), 'post text excludes nested comments');
@@ -780,15 +781,37 @@ async function main() {
         await dashboard.waitForSelector('.drawer', { state: 'detached' });
       });
 
-      await step('Background on-device OCR reads the screenshot and adds OCR tags', async () => {
+      await step('Full-screenshot OCR is skipped automatically; manual re-run indexes the screenshot and adds OCR tags', async () => {
+        const skipped = await pollUntil(
+          async () => {
+            const db = await readDb(dashboard);
+            const item = db.items.find((entry) => entry.id === globalThis.__mayaId);
+            if (!item) return null;
+            return item.ocr.status === 'skipped' ? item : null;
+          },
+          'automatic OCR is skipped for the full post screenshot',
+          { timeout: 10_000, interval: 250 },
+        );
+        assertEqual(skipped.ocr.status, 'skipped', 'full post screenshot leaves OCR skipped after save');
+        const skippedDevops = skipped.autoTags.find((tag) => tag.label === 'DevOps');
+        assert(!skippedDevops, 'no OCR-derived DevOps tag before a manual re-run');
+        assert(skipped.autoTags.some((tag) => tag.label === 'Pricing' && tag.source === 'hashtag'), 'hashtag tags survive the skipped OCR state');
+        await sleep(1000);
+        const stillSkipped = (await readDb(dashboard)).items.find((entry) => entry.id === globalThis.__mayaId);
+        assertEqual(stillSkipped.ocr.status, 'skipped', 'background processing does not start automatically for full screenshots');
+        const beforeCard = await dashboard.locator('.card', { hasText: 'Maya Chen' }).innerText();
+        assert(!/Text indexed|Reading text/.test(beforeCard), 'card does not claim automatic OCR indexing before re-run');
+
+        // Manually request processing, the same path as the drawer Retry action.
+        await dashboard.evaluate((itemId) => chrome.runtime.sendMessage({ type: 'RETRY_PROCESSING', id: itemId }), globalThis.__mayaId);
         const withOcr = await pollUntil(
           async () => {
             const db = await readDb(dashboard);
-            const item = db.items[0];
+            const item = db.items.find((entry) => entry.id === globalThis.__mayaId);
             if (!item) return null;
             return item.ocr.status === 'done' || item.ocr.status === 'error' ? item : null;
           },
-          'OCR processing to finish',
+          'manual OCR processing to finish',
           { timeout: 90_000, interval: 500 },
         );
         assertEqual(withOcr.ocr.status, 'done', `OCR succeeded${withOcr.ocr.error ? ` (error: ${withOcr.ocr.error})` : ''}`);
@@ -820,14 +843,14 @@ async function main() {
         assert(Math.abs(alarm.scheduledTime - item.reminderAt) < 60_000, 'alarm time matches reminderAt');
       });
 
-      await step('Dashboard drawer shows the saved screenshot, OCR text, task, notes and resolved links', async () => {
+      await step('Dashboard drawer shows the saved screenshot, OCR tags, task, notes and resolved links', async () => {
         const opened = dashboard;
         await opened.bringToFront();
         await opened.locator('.card', { hasText: 'Maya Chen' }).locator('.card-open').click();
         await opened.waitForSelector('.drawer');
         await opened.waitForFunction(() => document.querySelector('.drawer .drawer-shot img')?.complete, null, { timeout: 10_000 });
         const drawerText = await opened.locator('.drawer').innerText();
-        for (const expected of ['Maya Chen', 'Head of Product at Northstar Labs', 'Pricing Review', 'My Research', 'DevOps', 'KUBERNETES', 'Text in this screenshot', 'Post text', 'https://guides.example.org/pricing-playbook?ref=li']) {
+        for (const expected of ['Maya Chen', 'Head of Product at Northstar Labs', 'Pricing Review', 'My Research', 'DevOps', 'Post text', 'https://guides.example.org/pricing-playbook?ref=li']) {
           assert(drawerText.includes(expected), `drawer shows "${expected}"`);
         }
         const noteValue = await opened.locator('#drawer-note').inputValue();
@@ -863,7 +886,7 @@ async function main() {
         try {
           await pollUntil(async () => {
             lastDanielStatus = await inlineStatus(danielCard);
-            return lastDanielStatus.includes('Saved; missing: source URL, outbound links.');
+            return lastDanielStatus.includes('Saved; missing: outbound links.');
           }, 'Daniel inline save reports success with its missing fields', { timeout: 15_000 });
         } catch (error) {
           throw new Error(`${error.message} (last status: ${JSON.stringify(lastDanielStatus)})`);
@@ -885,19 +908,21 @@ async function main() {
         const daniel = dbWithDaniel.items.find((item) => item.author.name === 'Daniel Okafor');
         assert(daniel, 'Daniel item stored');
         assert(daniel.text.includes('We cut p95 latency by 40%'), 'Daniel post text captured');
-        assertEqual(daniel.url, '', 'Step 1 saves Daniel without resolving a source URL');
+        assertEqual(daniel.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000002/', 'Daniel post resolves its real source URL before saving');
         assertEqual(daniel.manualTags.length, 0, 'inline save has no manual tags');
         assertEqual(dbWithDaniel.shots.length, 2, 'two screenshot blobs stored');
         globalThis.__danielId = daniel.id;
 
-        // Wait for local OCR to finish on Daniel's screenshot too.
+        // Daniel's screenshot also skips automatic OCR until processing is requested.
+        assertEqual(daniel.ocr.status, 'skipped', 'Daniel full post screenshot skips automatic OCR');
+        await dashboard.evaluate((itemId) => chrome.runtime.sendMessage({ type: 'RETRY_PROCESSING', id: itemId }), globalThis.__danielId);
         const withDanielOcr = await pollUntil(
           async () => {
             const db = await readDb(dashboard);
             const item = db.items.find((entry) => entry.id === globalThis.__danielId);
             return item && (item.ocr.status === 'done' || item.ocr.status === 'error') ? item : null;
           },
-          'Daniel OCR processing to finish',
+          'Daniel manual OCR processing to finish',
           { timeout: 90_000, interval: 500 },
         );
         assertEqual(withDanielOcr.ocr.status, 'done', `Daniel OCR succeeded${withDanielOcr.ocr.error ? ` (error: ${withDanielOcr.ocr.error})` : ''}`);
@@ -913,7 +938,7 @@ async function main() {
         const shotData = await dashboardItemPage.evaluate(
           () =>
             new Promise((resolve, reject) => {
-              const request = indexedDB.open('postvault', 1);
+              const request = indexedDB.open('postvault');
               request.onerror = () => reject(request.error);
               request.onsuccess = () => {
                 const db = request.result;
@@ -1116,7 +1141,7 @@ async function main() {
         await page.waitForSelector('.drawer', { state: 'detached' });
         await page.locator('.sidebar-link', { hasText: 'Learning' }).click();
         assertEqual(await page.locator('.card').count(), 0, 'removed automatic Learning assignment stays out of that view');
-        await page.locator('.sidebar-link', { hasText: 'Library' }).click();
+        await page.locator('.sidebar-link', { hasText: 'Saved posts' }).click();
       });
 
       await step('/ focuses the search input and keyboard shortcuts work', async () => {
@@ -1215,7 +1240,7 @@ async function main() {
 
       await step('Settings modal shows accurate stats and closes with Escape', async () => {
         const page = globalThis.__openedDash;
-        await page.locator('.sidebar-link', { hasText: 'Library' }).click();
+        await page.locator('.sidebar-link', { hasText: 'Saved posts' }).click();
         if (await page.locator('.active-tag').count()) await page.locator('.active-tag').click();
         await page.locator('.sidebar-settings').click();
         await page.waitForSelector('.settings-card');
@@ -1253,8 +1278,8 @@ async function main() {
         await pollUntil(() => fullPost.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))), 'inline action appears on a dynamically added post');
         await fullPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
         await pollUntil(
-          () => fullPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Saved; missing: source URL.')),
-          'inline capture reports success with the source URL missing',
+          () => fullPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Saved to your local library.')),
+          'inline capture reports success with its source URL resolved',
         );
         await pollUntil(async () => (await readDb(dashboard)).items.length === 3, 'inline post is persisted locally');
         let db = await readDb(dashboard);
@@ -1262,7 +1287,7 @@ async function main() {
         assert(inlineItem, 'inline post record exists');
         assertEqual(inlineItem.author.name, 'Inline Capture Author', 'inline capture stores available author');
         assert(inlineItem.text.includes('expanded details'), 'inline capture stores post text');
-        assertEqual(inlineItem.url, '', 'inline capture does not fabricate a source URL');
+        assertEqual(inlineItem.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000003/', 'inline capture stores the real resolved source URL');
         assertEqual(JSON.stringify(inlineItem.links), JSON.stringify(['https://guides.example.org/postvault', 'https://tools.example.net/library?ref=post']), 'direct links persist while non-post links are excluded');
         await dashboard.waitForFunction(() => document.querySelectorAll('.card').length === 3);
         await dashboard.locator('.card', { hasText: 'Inline Capture Author' }).locator('.card-open').click();
@@ -1291,11 +1316,45 @@ async function main() {
         await pollUntil(() => partialPost.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))), 'partial capture action appears');
         await partialPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
         await pollUntil(
-          () => partialPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Nothing was saved.')),
-          'post with no text, author, links or URL shows failure feedback',
+          () => partialPost.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('[role="status"]')?.textContent?.includes('Saved; missing: post text, author, outbound links.')),
+          'post with only a resolvable URL saves and reports its missing fields',
+          { timeout: 9000 },
         );
-        await pollUntil(async () => (await noticeKind()) === 'error', 'empty-value capture shows the error notice');
-        await pollUntil(async () => (await readDb(dashboard)).items.length === 3, 'post with only a menu button does not create an item in Step 1');
+        await pollUntil(async () => (await noticeKind()) === 'captured', 'partial capture shows the captured notice');
+        const partialDb = await pollUntil(
+          async () => {
+            const db = await readDb(dashboard);
+            return db.items.length === 4 ? db : null;
+          },
+          'URL-only capture persists the saved post',
+          { timeout: 5000 },
+        );
+        const partialItem = partialDb.items.find((item) => item.url === 'https://www.linkedin.com/feed/update/urn:li:activity:7410000000000000004/');
+        assert(partialItem, 'URL-only capture stores the resolved source URL');
+        assertEqual(partialItem.postUrn, 'urn:li:activity:7410000000000000004', 'URL-only capture derives the activity URN');
+        assertEqual(partialItem.text, '', 'URL-only capture stores an empty post text');
+        assertEqual(partialItem.author?.name, 'LinkedIn', 'URL-only capture uses the neutral LinkedIn author fallback');
+        // Remove the partial item so later count and recent-saves assertions stay focused.
+        await dashboard.evaluate(
+          (itemId) =>
+            new Promise((resolve, reject) => {
+              const request = indexedDB.open('postvault');
+              request.onerror = () => reject(request.error ?? new Error('IDB open failed'));
+              request.onsuccess = () => {
+                const db = request.result;
+                const tx = db.transaction('items', 'readwrite');
+                tx.objectStore('items').delete(itemId);
+                tx.oncomplete = () => {
+                  db.close();
+                  resolve();
+                };
+                tx.onerror = () => reject(tx.error ?? new Error('IDB delete failed'));
+              };
+            }),
+          partialItem.id,
+        );
+        await pollUntil(async () => (await readDb(dashboard)).items.length === 3, 'partial item cleanup restores the item count');
+        await linkedinPage.evaluate(() => document.querySelector('article[data-urn="urn:li:activity:7410000000000000004"]')?.remove());
 
         const emptyPost = linkedinPage.locator('article.feed-shared-update-v2').last();
         await pollUntil(() => emptyPost.evaluate((el) => Boolean(el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button'))), 'empty post capture action appears');
@@ -1371,7 +1430,7 @@ async function main() {
         await dashboard.evaluate(
           (itemId) =>
             new Promise((resolve, reject) => {
-              const request = indexedDB.open('postvault', 1);
+              const request = indexedDB.open('postvault');
               request.onerror = () => reject(request.error ?? new Error('IDB open failed'));
               request.onsuccess = () => {
                 const db = request.result;
@@ -1460,8 +1519,8 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         assert(liveItem, 'live-style post record exists');
         assertEqual(liveItem.author.name, 'Second Author', 'live-style extraction associates the header author');
         assert(liveItem.text.includes('Second post long text') && !liveItem.text.includes("Diana's post"), 'live-style extraction keeps text with its own post');
-        assertEqual(liveItem.url, '', 'Step 1 saves the live-style post without resolving a source URL');
-        assertEqual(liveItem.postUrn ?? '', '', 'Step 1 stores no post URN');
+        assertEqual(liveItem.url, 'https://www.linkedin.com/feed/update/urn:li:activity:7541166864115298307/', 'live-style post resolves its real source URL');
+        assertEqual(liveItem.postUrn ?? '', 'urn:li:activity:7541166864115298307', 'live-style post derives its activity URN');
 
         const permalinkLive = livePosts.nth(4);
         await permalinkLive.evaluate((el) => el.querySelector('[data-postvault-ui]')?.shadowRoot?.querySelector('button')?.click());
@@ -1470,7 +1529,8 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         const permalinkItem = permalinkDb.items.find((item) => item.author.name === 'Permalink Author');
         assert(permalinkItem, 'permalink-only live post record exists');
         assertEqual(permalinkItem.author.name, 'Permalink Author', 'permalink-only post keeps its author');
-        assertEqual(permalinkItem.url, '', 'Step 1 saves the permalink-only post without resolving a source URL');
+        assertEqual(permalinkItem.url, 'https://www.linkedin.com/posts/permalink-author_live-permalink-activity-7541166864115298310-XyZ/', 'permalink-only post resolves its card link as source URL');
+        assertEqual(permalinkItem.postUrn ?? '', 'urn:li:activity:7541166864115298310', 'permalink-only post derives its activity URN');
         assert(
           Array.isArray(permalinkItem.categories) && permalinkItem.categories.includes('Event'),
           'live-style post with event wording is classified as Event',
@@ -1483,7 +1543,7 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         await dashboard.evaluate(
           () =>
             new Promise((resolve, reject) => {
-              const request = indexedDB.open('postvault', 1);
+              const request = indexedDB.open('postvault');
               request.onerror = () => reject(request.error ?? new Error('IDB open failed'));
               request.onsuccess = () => {
                 const db = request.result;
@@ -1610,7 +1670,7 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         await dashboard.locator('.drawer-shot-missing').waitFor();
         assert((await dashboard.locator('.drawer-shot-missing').innerText()).includes('Screenshot unavailable'), 'drawer shows a screenshot fallback with an Add image action');
         assertEqual(await dashboard.locator('.drawer-original').getAttribute('href'), expectedUrl, 'drawer exposes the backfilled Open original post button');
-        assertEqual(await dashboard.locator('.drawer a', { hasText: 'linkedin.com' }).getAttribute('href'), expectedUrl, 'drawer source row links to the original post');
+        assertEqual(await dashboard.locator('.drawer a.drawer-source-link').getAttribute('href'), expectedUrl, 'drawer source row links to the original post');
         await dashboard.keyboard.press('Escape');
         await dashboard.waitForSelector('.drawer', { state: 'detached' });
         await dashboard.locator('.search-input').fill('');
@@ -1695,7 +1755,7 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         const colors = await dashboard.evaluate(
           (id) =>
             new Promise((resolve, reject) => {
-              const request = indexedDB.open('postvault', 1);
+              const request = indexedDB.open('postvault');
               request.onerror = () => reject(request.error);
               request.onsuccess = () => {
                 const db = request.result;
@@ -1820,7 +1880,7 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         assert(feedResult?.ok === true && Boolean(feedResult?.id), `feed selection fallback saves (${JSON.stringify(feedResult)})`);
         assert(feedResult.missingFields?.includes('source URL'), 'feed selection fallback marks source URL missing');
         const feedItem = await swCall(`(async () => {
-          const db = await new Promise((res, rej) => { const r = indexedDB.open('postvault', 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+          const db = await new Promise((res, rej) => { const r = indexedDB.open('postvault'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
           return await new Promise((res, rej) => { const r = db.transaction('items').objectStore('items').get(${JSON.stringify(feedResult.id)}); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
         })()`);
         assertEqual(feedItem?.text, 'Selected fallback insight from feed with no selectors.', 'feed selection text stored');
@@ -1835,7 +1895,7 @@ It has multiple lines and belongs to activity 307 ...see more</div></div></div>
         });
         assert(postResult?.ok === true && Boolean(postResult?.id), `post-page selection fallback saves (${JSON.stringify(postResult)})`);
         const postItem = await swCall(`(async () => {
-          const db = await new Promise((res, rej) => { const r = indexedDB.open('postvault', 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+          const db = await new Promise((res, rej) => { const r = indexedDB.open('postvault'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
           return await new Promise((res, rej) => { const r = db.transaction('items').objectStore('items').get(${JSON.stringify(postResult.id)}); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
         })()`);
         assertEqual(postItem?.url, 'https://www.linkedin.com/posts/fallback_note-activity-7499999999999999991-XyZ/', 'post-page address is stored as canonical source URL');

@@ -5,9 +5,10 @@ import { Icon } from '../../ui/Icon';
 import { splitHighlight, type LibraryFilter, type LibrarySort, type SearchHit } from '../../lib/search';
 import { tagEntries } from '../../lib/tags';
 import type { SavedCategory, SavedItem } from '../../lib/types';
-import { avatarGradient, formatDateTime, formatDueDate, formatRelativeTime, initials, sourceUrlForItem, truncate } from '../../lib/utils';
+import { formatDateTime, formatDueDate, formatRelativeTime, sourceUrlForItem, truncate } from '../../lib/utils';
 import { useScreenshotUrl } from '../useScreenshot';
 import { TagPill } from './TagPill';
+import { AuthorAvatar } from './AuthorAvatar';
 
 const SUGGESTIONS: Array<{ token: string; label: string }> = [
   { token: 'is:task', label: 'has a task' },
@@ -410,9 +411,7 @@ const ItemCard = memo(function ItemCard({ item, terms, onOpen, onToggleTask, onD
           </div>
         )}
         <div className="card-author">
-          <span className="avatar" style={{ width: 36, height: 36, fontSize: 12, background: avatarGradient(item.author.name) }}>
-            {initials(item.author.name)}
-          </span>
+          <AuthorAvatar author={item.author} size={36} />
           <div className="card-author-who">
             <strong>
               {item.author.name}

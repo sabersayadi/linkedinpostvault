@@ -2,18 +2,19 @@ import { BrandMark, Icon, type IconName } from '../../ui/Icon';
 import { useTheme } from '../../ui/useTheme';
 import { themeToggleLabel } from '../../lib/theme';
 
-export type View = 'library' | 'deadlines' | 'tasks' | 'reminders' | 'tags' | 'category-learning' | 'category-action' | 'category-jobs' | 'category-events';
+export type View = 'library' | 'profiles' | 'deadlines' | 'tasks' | 'reminders' | 'tags' | 'category-learning' | 'category-action' | 'category-jobs' | 'category-events';
 
 interface SidebarProps {
   view: View;
-  counts: { library: number; deadlines: number; tasks: number; reminders: number; tags: number; learning: number; action: number; jobs: number; events: number };
+  counts: { library: number; profiles: number; deadlines: number; tasks: number; reminders: number; tags: number; learning: number; action: number; jobs: number; events: number };
   onNavigate: (view: View) => void;
   onOpenSettings: () => void;
   onOpenLinkedIn: () => void;
 }
 
 const NAV: Array<{ view: View; label: string; icon: IconName; countKey: keyof SidebarProps['counts']; hint: string }> = [
-  { view: 'library', label: 'Library', icon: 'book', countKey: 'library', hint: 'Everything you saved' },
+  { view: 'library', label: 'Saved posts', icon: 'book', countKey: 'library', hint: 'Everything you saved' },
+  { view: 'profiles', label: 'Profiles', icon: 'user', countKey: 'profiles', hint: 'Saved LinkedIn profile PDF snapshots' },
   { view: 'deadlines', label: 'Deadlines', icon: 'clock', countKey: 'deadlines', hint: 'Posts with application or registration deadlines' },
   { view: 'tasks', label: 'Tasks', icon: 'checkSquare', countKey: 'tasks', hint: 'Open follow-ups' },
   { view: 'reminders', label: 'Reminders', icon: 'bell', countKey: 'reminders', hint: 'Upcoming nudges' },

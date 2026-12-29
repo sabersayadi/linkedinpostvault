@@ -111,6 +111,8 @@ export function createItem(input: NewItemInput): SavedItem {
       name: input.author?.name?.trim() || 'LinkedIn',
       headline: input.author?.headline?.trim() || undefined,
       profileUrl: input.author?.profileUrl || undefined,
+      country: input.author?.country?.trim() || undefined,
+      avatarDataUrl: input.author?.avatarDataUrl || undefined,
     },
     text: (input.text ?? '').trim(),
     pageTitle: input.pageTitle,

@@ -392,7 +392,28 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
     return undefined;
   }
 
-  function extractAuthor(root: Element): { author: Author; profileUrl?: string; capturedName?: string } {
+  function findAuthorAvatarUrl(root: Element): string | undefined {
+    const header = root.matches(FEED_HEADER_SELECTOR) ? root : root.querySelector(FEED_HEADER_SELECTOR);
+    const scopes = [header, root].filter((scope): scope is Element => Boolean(scope));
+    for (const scope of scopes) {
+      for (const img of Array.from(scope.querySelectorAll('img[src]'))) {
+        if (img.closest(COMMENT_EXCLUSION_SELECTOR) || img.closest('[data-postvault-ui]')) continue;
+        const src = img.getAttribute('src') ?? '';
+        if (!/^https:\/\/[a-z0-9-]+\.licdn\.com\//i.test(src)) continue;
+        if (/profile-displayphoto/i.test(src)) return src;
+      }
+    }
+    // Fallback: first actor-linked image inside the post header.
+    for (const scope of scopes) {
+      const actorLink = scope.querySelector('a[href*="/in/"]');
+      const img = actorLink?.querySelector('img[src]');
+      const src = img?.getAttribute('src') ?? '';
+      if (/^https:\/\/[a-z0-9-]+\.licdn\.com\//i.test(src) && !/profile-displaybackgroundimage/i.test(src)) return src;
+    }
+    return undefined;
+  }
+
+  function extractAuthor(root: Element): { author: Author; profileUrl?: string; capturedName?: string; avatarUrl?: string } {
     const nameSelectors = [
       '.update-components-actor__name',
       '[class*="update-components-actor__name"]',
@@ -444,10 +465,12 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
     if (/^(follow|connect|\d+[smhdw]y?\s*[•·]?.*)$/i.test(headline)) headline = '';
     if (headline.length > 160) headline = truncate(headline, 160);
 
+    const avatarUrl = findAuthorAvatarUrl(root);
     return {
       author: { name: name || 'LinkedIn member', headline: headline || undefined, profileUrl },
       profileUrl,
       capturedName: name || undefined,
+      avatarUrl,
     };
   }
 
@@ -1050,7 +1073,10 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
   }
 
   /** Step 3.3 + Step 4: Open "..." menu, click "Copy link to post", capture via MAIN-world clipboard hook. */
-  async function resolveUrlViaMenu(menuButton: HTMLButtonElement): Promise<{ url: string; failedStep?: string }> {
+  async function resolveUrlViaMenu(
+    menuButton: HTMLButtonElement,
+    timeoutMs = CLIPBOARD_TIMEOUT_MS,
+  ): Promise<{ url: string; failedStep?: string }> {
     if (clipboardCaptureInFlight) {
       return { url: '', failedStep: 'clipboard capture (another capture is already in progress)' };
     }
@@ -1090,7 +1116,7 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
           url: '',
           failedStep: clickedMenuItem ? 'clipboard capture (timed out waiting for writeText)' : 'menu item ("Copy link to post" not found)',
         });
-      }, CLIPBOARD_TIMEOUT_MS);
+      }, timeoutMs);
 
       try {
         menuButton.click();
@@ -1123,7 +1149,11 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
   }
 
   /** Resolve a post's real URL on user click (never guesses or constructs a URL). */
-  async function resolvePostUrl(card: Element, menuButton: HTMLButtonElement): Promise<string> {
+  async function resolvePostUrl(
+    card: Element,
+    menuButton: HTMLButtonElement,
+    timeoutMs = CLIPBOARD_TIMEOUT_MS,
+  ): Promise<string> {
     const fromPage = resolveUrlFromPageAddress(menuButton);
     if (fromPage) {
       console.info('[PostVault] URL resolved via page address');
@@ -1139,13 +1169,13 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
       console.info('[PostVault] card link ambiguous (reshare); falling through to menu');
     }
 
-    const fromMenu = await resolveUrlViaMenu(menuButton);
+    const fromMenu = await resolveUrlViaMenu(menuButton, timeoutMs);
     if (fromMenu.url) {
       console.info('[PostVault] URL resolved via menu');
       return fromMenu.url;
     }
 
-    console.warn(`[PostVault] URL resolution failed at: ${fromMenu.failedStep ?? 'unknown'}`);
+    console.info(`[PostVault] URL resolution skipped at: ${fromMenu.failedStep ?? 'unknown'}`);
     return '';
   }
 
@@ -1193,22 +1223,39 @@ const GLOBAL_FLAG = '__postvaultContentLoaded__';
 
       const sendSave = async () => {
         try {
-          const card = findPostCardForMenuButton(menuButton);
-          // postvault-fix-v2 Step 1: save immediately from the available page
-          // values. URL lookup (menu/clipboard) is intentionally disabled here
-          // and is restored after the save in Step 4, so a lookup failure or
-          // timeout can never block saving a post. Never construct a URL.
-          const sourceUrl = '';
-          const { author, capturedName } = extractAuthor(card);
-          const urn = linkedInActivityUrn(sourceUrl);
+          let card = findPostCardForMenuButton(menuButton);
+          // Extract everything we need *before* touching LinkedIn's post menu so a
+          // menu interaction or DOM re-render can never empty out the saved post.
+          const { author, capturedName, avatarUrl } = extractAuthor(card);
+          const capturedText = extractText(card);
+          const capturedLinks = (sourceUrl: string) => extractOutboundLinks(card, sourceUrl);
+          const urn = getUrn(card);
+
+          // Resolve the real post permalink inside the click gesture (while focus and
+          // user activation are fresh so LinkedIn's "Copy link to post" clipboard write
+          // succeeds reliably). Bounded and non-blocking: any timeout or failure still
+          // saves the post immediately with source URL marked missing.
+          let sourceUrl = '';
+          try {
+            sourceUrl = await resolvePostUrl(card, menuButton, 1800);
+          } catch {
+            sourceUrl = '';
+          }
+          // If LinkedIn re-rendered the card after the menu action, re-find the live
+          // node for screenshot geometry; the already-extracted text/author stay valid.
+          if (!card.isConnected) {
+            const currentCard = findPostCardForMenuButton(menuButton);
+            if (currentCard?.isConnected) card = currentCard;
+          }
           const postBase = {
-            postUrn: urn,
+            postUrn: linkedInActivityUrn(sourceUrl) ?? urn,
             sourceUrl,
             authorName: capturedName,
             authorHeadline: author.headline,
             authorProfileUrl: author.profileUrl,
-            text: extractText(card),
-            links: extractOutboundLinks(card, sourceUrl),
+            authorAvatarUrl: avatarUrl,
+            text: capturedText,
+            links: capturedLinks(sourceUrl),
           };
 
           // Keep PostVault's own control out of the captured post screenshot.

@@ -32,7 +32,7 @@ const MONTHS: Record<string, number> = {
 const MONTH_NAME = '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)';
 
 const KEYWORD =
-  '(?:(?:application|registration|submission|entry|rsvp|early[- ]bird)\\s+deadline|deadline(?:\\s+(?:is|to\\s+(?:apply|register|submit)))?|apply\\s+by|register\\s+by|submit\\s+by|rsvp\\s+by|closes\\s+(?:on|by)|closing\\s+date|last\\s+day\\s+to\\s+(?:apply|register|submit)|due\\s+(?:by|on))';
+  '(?:(?:application|registration|submission|entry|rsvp|early[- ]bird)\\s+deadline|deadline(?:\\s+(?:is|to\\s+(?:apply|register|submit)))?|apply\\s+by|register\\s+by|submit\\s+by|rsvp\\s+by|(?:(?:registration|applications?|submissions?|entries|rsvp)\\s+)?closes(?:\\s+(?:on|by))?|closing\\s+date|last\\s+day\\s+to\\s+(?:apply|register|submit)|due\\s+(?:by|on))';
 
 const DATE_PATTERNS = [
   // Month DD, YYYY or Month DD (e.g. "January 15, 2027", "Jan 15th")

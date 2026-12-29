@@ -11,6 +11,7 @@ export interface PartialPostCapture {
   authorName?: string;
   authorHeadline?: string;
   authorProfileUrl?: string;
+  authorAvatarUrl?: string;
   text?: string;
   links?: string[];
   capture?: {
@@ -38,6 +39,7 @@ export function buildSavePostPayload(partial: PartialPostCapture): PartialPostCa
     authorName: (partial.authorName ?? '').trim(),
     authorHeadline: (partial.authorHeadline ?? '').trim(),
     authorProfileUrl: partial.authorProfileUrl,
+    authorAvatarUrl: partial.authorAvatarUrl,
     text: (partial.text ?? '').trim(),
     links: Array.isArray(partial.links) ? partial.links : [],
     capture: partial.capture,

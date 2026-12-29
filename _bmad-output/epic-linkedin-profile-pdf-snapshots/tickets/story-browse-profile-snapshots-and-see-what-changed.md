@@ -3,7 +3,7 @@ id: 3
 type: story
 title: "Browse profile snapshots and see what changed"
 parent: epic-linkedin-profile-pdf-snapshots
-covers: [REQ-13, REQ-14, REQ-15, REQ-16, REQ-17, REQ-20, REQ-21]
+covers: [REQ-13, REQ-14, REQ-15, REQ-16, REQ-17, REQ-20, REQ-21, REQ-22]
 okrs: [OKR-1]
 invariants: [INV-01, INV-02, INV-03, INV-04]
 context: [src/dashboard/App.tsx, src/dashboard/components/LibraryView.tsx, src/dashboard/components/DetailDrawer.tsx, src/dashboard/components/Sidebar.tsx, src/lib/types.ts, src/lib/db.ts, src/lib/search.ts, tests/e2e.mjs, tests/unit/items.test.ts, tests/unit/search.test.ts]
@@ -13,7 +13,7 @@ hitl: true
 risk: medium
 tracker_id: "GvEfzzfI"
 remote: "https://trello.com/c/GvEfzzfI/29-browse-profile-snapshots-and-see-what-changed"
-tracker_status: backlog
+tracker_status: review
 ---
 
 # Browse profile snapshots and see what changed
@@ -35,11 +35,12 @@ Waits on Ticket 2 (**Save a LinkedIn profile as a timestamped PDF snapshot**, `k
 - **REQ-17 — Profile search:** WHEN the owner searches the Profiles view with text matching a saved profile's name or headline across any of its snapshots, the extension shall list the matching profile groups and snapshots.
 - **REQ-20 — PDF download:** WHEN the owner chooses to download a profile snapshot, the extension shall save the PDF with a filesystem-safe filename containing the sanitized profile name (falling back to the profile slug if empty) and the capture date and time (`YYYY-MM-DD-HHmmss`) so same-day snapshots never collide, or show an error message if the PDF blob cannot be read.
 - **REQ-21 — Saved posts from this profile:** WHEN the owner views a saved profile in the dashboard Profiles view, the extension shall display the count of locally saved posts matching that profile (by canonical author profile URL when recorded, falling back to normalized exact author name) and, when one or more matching posts exist, provide a link that opens the dashboard Posts view filtered to those posts (showing `0 saved posts` with no dead link when none match).
+- **REQ-22 — Side-panel recent profile saves:** WHEN the owner saves a LinkedIn profile snapshot, the extension shall include that saved profile snapshot in the side panel's right-hand Recent saves list alongside recent saved posts (newest-first, clearly distinguished as a profile PDF snapshot), and clicking a profile row shall open that snapshot in the dashboard's Profiles view.
 
 ## Invariants & Boundaries
 
 - Binding invariants: `INV-01` (Local-first storage), `INV-02` (LinkedIn boundaries), `INV-03` (Non-destructive snapshots), `INV-04` (Post capture isolation).
-- Scope boundary: Profile snapshots live in a dedicated Profiles view; post cards, post search, side-panel post list, and post backup/Drive sync remain unchanged.
+- Scope boundary: Profile snapshots live in a dedicated Profiles view; post cards, post search, and post backup/Drive sync remain unchanged, while the side panel lists saved profile snapshots alongside recent posts per REQ-22.
 
 ## Verification
 
@@ -52,6 +53,7 @@ Waits on Ticket 2 (**Save a LinkedIn profile as a timestamped PDF snapshot**, `k
 | REQ-17 | Search by current or historical profile name or headline | Matching profile groups and snapshots appear; non-matching profiles do not | E2E search check; unit test for profile search across snapshots |
 | REQ-20 | Download PDF for profile name with punctuation (`/`, `:`, `|`), empty name, same-day pair, and missing blob | A `.pdf` file downloads with sanitized name (or slug fallback) and `YYYY-MM-DD-HHmmss` timestamp so same-day files do not collide; missing blob shows an error | Unit tests for filename sanitizer; E2E download event and error checks |
 | REQ-21 | Profile with matching saved posts (by author profile URL or exact author name) vs. profile with 0 saved posts | Matching profile shows accurate count and a link that switches to the Posts view filtered to that author's posts; 0-post profile shows `0 saved posts` with no dead link | Unit tests for profile-to-post matcher; E2E link navigation and filtered Posts view assertion |
+| REQ-22 | Save a profile snapshot, then open the side panel | The saved profile snapshot appears in Recent saves newest-first with a profile PDF distinction; clicking the row opens it in the dashboard Profiles view | E2E side-panel mixed recent list + click-through assertion; helper unit tests |
 | INV-01 | Dashboard search, grouping, diff, and delete run | All profile snapshot reads and writes stay local with no external network request | E2E network request guard; code inspection |
 | INV-02 | Profile snapshot dashboard flows | No LinkedIn action is triggered from the dashboard view | E2E/network inspection; code review |
 | INV-03 | New snapshot saved or one deleted | Sibling snapshots and PDFs remain intact | E2E snapshot list + stored PDF checks |
