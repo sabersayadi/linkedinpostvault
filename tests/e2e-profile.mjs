@@ -55,7 +55,7 @@ async function createSampleLinkedInPdf() {
   return Buffer.from(await doc.save());
 }
 
-function profileHtml({ includeMore = true, pdfUrl = '/mock-profile.pdf', stalledScroll = false } = {}) {
+function profileHtml({ includeMore = true, includeResources = false, pdfUrl = '/mock-profile.pdf', stalledScroll = false } = {}) {
   return `<!doctype html>
 <html>
 <head>
@@ -90,6 +90,13 @@ function profileHtml({ includeMore = true, pdfUrl = '/mock-profile.pdf', stalled
                    <div id="more-menu" role="menu">
                      <a id="save-pdf-link" role="menuitem" href="${pdfUrl}" target="_blank" download="Profile.pdf">Save to PDF</a>
                    </div>
+                 </div>`
+              : ''
+          }
+          ${
+            includeResources
+              ? `<div style="margin-top:12px;">
+                   <button id="resources-btn" type="button">Resources</button>
                  </div>`
               : ''
           }
@@ -198,6 +205,11 @@ async function main() {
       res.end(profileHtml({ includeMore: false }));
       return;
     }
+    if (url.pathname.startsWith('/in/own-profile')) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(profileHtml({ includeMore: false, includeResources: true, pdfUrl: `${baseUrl}/mock-profile.pdf` }));
+      return;
+    }
     if (url.pathname.startsWith('/in/stalled-scroll')) {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(profileHtml({ includeMore: true, pdfUrl: `${baseUrl}/mock-profile.pdf`, stalledScroll: true }));
@@ -281,20 +293,67 @@ async function main() {
     assert.equal(companyBtnCount, 0, 'Company page must not mount profile snapshot UI');
     console.log('  ✓ REQ-02 negative: /company/ page has no profile save button');
 
-    // 2. REQ-02 positive check: /in/sabers/?trk=foo mounts Save Profile Snapshot button.
+    // 1c. REQ-24: own profile (Resources) keeps the existing floating button and no inline buttons.
+    await page.goto('https://www.linkedin.com/in/own-profile/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-postvault-profile-ui="floating"]', { timeout: 10_000 });
+    assert.equal(await page.locator('[data-postvault-profile-ui="name"]').count(), 0, 'Own profile must not show inline name button');
+    assert.equal(await page.locator('[data-postvault-profile-ui="more"]').count(), 0, 'Own profile must not show inline More button');
+    console.log('  ✓ REQ-24 own profile uses the floating Save Profile Snapshot button');
+
+    // 2. REQ-02 positive check: /in/sabers/?trk=foo (other person) mounts both inline save buttons.
     await page.goto('https://www.linkedin.com/in/sabers/?trk=foo', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-postvault-profile-ui]', { timeout: 10_000 });
-    console.log('  ✓ REQ-02 positive: /in/sabers/?trk=foo mounts Save Profile Snapshot button');
+    await page.waitForSelector('[data-postvault-profile-ui="name"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-postvault-profile-ui="more"]', { timeout: 10_000 });
+    assert.equal(await page.locator('button[data-postvault-profile-save]').count(), 2, 'Other profile must show exactly two inline save buttons');
+    assert.equal(await page.locator('[data-postvault-profile-ui="floating"]').count(), 0, 'Other profile must not also show the floating button');
+    const placement = await page.evaluate(() => {
+      const nameHost = document.querySelector('[data-postvault-profile-ui="name"]');
+      const moreHost = document.querySelector('[data-postvault-profile-ui="more"]');
+      const h1 = document.querySelector('h1');
+      const moreBtn = document.getElementById('more-btn');
+      return {
+        nameInsideH1: nameHost?.parentElement === h1,
+        nameAfterText: nameHost?.previousSibling?.textContent?.trim() === 'Sami Sayadi',
+        moreAfterButton: moreHost?.previousElementSibling === moreBtn,
+      };
+    });
+    assert.deepEqual(
+      placement,
+      { nameInsideH1: true, nameAfterText: true, moreAfterButton: true },
+      `Unexpected inline button placement: ${JSON.stringify(placement)}`,
+    );
+
+    // Re-render resilience: if LinkedIn replaces/removes the injected hosts, they reattach.
+    await page.evaluate(() => {
+      document.querySelector('[data-postvault-profile-ui="name"]')?.remove();
+      document.querySelector('[data-postvault-profile-ui="more"]')?.remove();
+    });
+    await page.waitForFunction(
+      () => {
+        const nameHost = document.querySelector('[data-postvault-profile-ui="name"]');
+        const moreHost = document.querySelector('[data-postvault-profile-ui="more"]');
+        return Boolean(
+          nameHost?.parentElement === document.querySelector('h1') &&
+            moreHost?.previousElementSibling === document.getElementById('more-btn'),
+        );
+      },
+      { timeout: 5_000 },
+    );
+    console.log('  ✓ REQ-24 other profile save buttons mounted right of name and right of More (reattach after re-render)');
+
+    const nameSaveBtn = page.locator('[data-postvault-profile-ui="name"] >> button[data-postvault-profile-save]');
+    const moreSaveBtn = page.locator('[data-postvault-profile-ui="more"] >> button[data-postvault-profile-save]');
+    const floatingSaveBtn = page.locator('[data-postvault-profile-ui="floating"] >> button[data-postvault-profile-save]');
 
     // Scroll down first to test REQ-12 scroll restore.
     await page.evaluate(() => window.scrollTo(0, 220));
     await page.waitForTimeout(150);
 
-    // 3. Click Save Profile Snapshot (first save) + verify REQ-10 overlapping click ignored.
-    const saveBtn = page.locator('[data-postvault-profile-ui] >> button[data-postvault-profile-save]');
-    await saveBtn.click();
+    // 3. Click Save Profile Snapshot next to the name (first save) + verify REQ-10 overlapping click ignored.
+    // Use a programmatic click so the test's off-top scroll position is not changed by Playwright.
+    await nameSaveBtn.evaluate((el) => el.click());
     // Immediately attempt a second click while capturing (should be ignored).
-    await saveBtn.click({ force: true }).catch(() => undefined);
+    await nameSaveBtn.evaluate((el) => el.click()).catch(() => undefined);
 
     // Wait for confirmation notice (REQ-19).
     const notice = page.locator('[data-postvault-profile-notice="success"] >> .pv-notice');
@@ -302,10 +361,12 @@ async function main() {
       await notice.waitFor({ timeout: 25_000 });
     } catch (err) {
       const diag = await page.evaluate(() => {
-        const ui = document.querySelector('[data-postvault-profile-ui]');
+        const status = Array.from(document.querySelectorAll('[data-postvault-profile-ui]'))
+          .map((ui) => ui.shadowRoot?.querySelector('.pv-status')?.textContent || '')
+          .find(Boolean) || '(no status)';
         const noticeEl = document.querySelector('[data-postvault-profile-notice]');
         return {
-          status: ui?.shadowRoot?.querySelector('.pv-status')?.textContent || '(no status)',
+          status,
           noticeVariant: noticeEl?.getAttribute('data-postvault-profile-notice') || '(none)',
           noticeText: noticeEl?.shadowRoot?.textContent?.trim() || '(none)',
         };
@@ -326,11 +387,11 @@ async function main() {
     // 4. Option A: Second save with NO changes in Experience/Education/Certifications keeps the
     //    existing PDF and updates lastCheckedAt instead of duplicating storage.
     await notice.waitFor({ state: 'detached', timeout: 8_000 });
-    await saveBtn.click();
+    await moreSaveBtn.click();
     await notice.waitFor({ timeout: 25_000 });
     const unchangedNoticeText = (await notice.textContent())?.trim() || '';
     assert.match(unchangedNoticeText, /No changes for "Sami Sayadi" — kept existing PDF/, `Unexpected notice: ${unchangedNoticeText}`);
-    console.log('  ✓ Option A: Unchanged re-save kept existing PDF and showed unchanged notice');
+    console.log('  ✓ Option A: Unchanged re-save from More-button link kept existing PDF and showed unchanged notice');
 
     // 4b. Mutate Experience (add a new role) and save again -> must create snapshot #2 (REQ-03).
     await page.evaluate(() => {
@@ -343,7 +404,7 @@ async function main() {
       }
     });
     await notice.waitFor({ state: 'detached', timeout: 8_000 });
-    await saveBtn.click();
+    await nameSaveBtn.click();
     await notice.waitFor({ timeout: 25_000 });
     const changedNoticeText = (await notice.textContent())?.trim() || '';
     assert.match(changedNoticeText, /Saved profile snapshot for "Sami Sayadi"/, `Unexpected notice: ${changedNoticeText}`);
@@ -382,8 +443,8 @@ async function main() {
 
     // 6. REQ-11: Failure case (missing Resources/More button) shows error and creates no snapshot.
     await page.goto('https://www.linkedin.com/in/no-more/', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-postvault-profile-ui]', { timeout: 10_000 });
-    await page.locator('[data-postvault-profile-ui] >> button[data-postvault-profile-save]').click();
+    await page.waitForSelector('[data-postvault-profile-ui="floating"]', { timeout: 10_000 });
+    await floatingSaveBtn.click();
     const errNotice = page.locator('[data-postvault-profile-notice="error"] >> .pv-notice');
     await errNotice.waitFor({ timeout: 5_000 });
     const countAfterErr = await extPage.evaluate(async () => {
@@ -396,9 +457,10 @@ async function main() {
     // 7. Post-arm failure recovery (HTTP 500 on LinkedIn PDF fetch): must abort, show error,
     //    leave snapshot count unchanged, AND release pendingProfilePdf so the next capture succeeds.
     await page.goto('https://www.linkedin.com/in/sabers/', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-postvault-profile-ui]', { timeout: 10_000 });
+    await page.waitForSelector('[data-postvault-profile-ui="name"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-postvault-profile-ui="more"]', { timeout: 10_000 });
     failNextPdfFetch = true;
-    await page.locator('[data-postvault-profile-ui] >> button[data-postvault-profile-save]').click();
+    await nameSaveBtn.click();
     await errNotice.waitFor({ timeout: 25_000 });
     failNextPdfFetch = false;
     const countAfter500 = await extPage.evaluate(async () => {
@@ -407,7 +469,7 @@ async function main() {
     });
     assert.equal(countAfter500, 2, 'Post-arm HTTP 500 must not create a snapshot');
     await errNotice.waitFor({ state: 'detached', timeout: 8_000 });
-    await page.locator('[data-postvault-profile-ui] >> button[data-postvault-profile-save]').click();
+    await moreSaveBtn.click();
     await notice.waitFor({ timeout: 25_000 });
     const countAfterRecovery = await extPage.evaluate(async () => {
       const r = await chrome.runtime.sendMessage({ type: 'GET_PROFILE_SNAPSHOTS' });
@@ -418,10 +480,11 @@ async function main() {
 
     // 8. REQ-08 stalled-scroll abort: infinite-growing profile hits step/time bound and aborts cleanly.
     await page.goto('https://www.linkedin.com/in/stalled-scroll/', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('[data-postvault-profile-ui]', { timeout: 10_000 });
+    await page.waitForSelector('[data-postvault-profile-ui="name"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-postvault-profile-ui="more"]', { timeout: 10_000 });
     await page.evaluate(() => window.scrollTo(0, 120));
     await page.waitForTimeout(100);
-    await page.locator('[data-postvault-profile-ui] >> button[data-postvault-profile-save]').click();
+    await nameSaveBtn.evaluate((el) => el.click());
     await errNotice.waitFor({ timeout: 25_000 });
     const stalledScrollY = await page.evaluate(() => Math.round(window.scrollY));
     assert.ok(Math.abs(stalledScrollY - 120) <= 5, `Expected scrollY ~120 after stall abort, got ${stalledScrollY}`);

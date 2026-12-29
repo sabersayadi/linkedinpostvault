@@ -19,8 +19,16 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
   if (w[FLAG]) return;
   w[FLAG] = true;
 
-  let host: HTMLDivElement | null = null;
-  let button: HTMLButtonElement | null = null;
+  type SavePlacement = 'floating' | 'name' | 'more';
+  interface SaveButtonUi {
+    host: HTMLElement;
+    button: HTMLButtonElement;
+    placement: SavePlacement;
+  }
+
+  let uiMode: 'floating' | 'inline' | null = null;
+  let buttonUis: SaveButtonUi[] = [];
+  let statusHost: HTMLElement | null = null;
   let statusEl: HTMLDivElement | null = null;
   let noticeHost: HTMLDivElement | null = null;
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -28,6 +36,7 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
   let captureRunId = 0;
   let capturing = false;
   let lastCaptureAt = 0;
+  let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
   function assertCaptureActive(runId: number): void {
     if (runId !== captureRunId) {
@@ -220,17 +229,35 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
     return primary ?? main;
   }
 
-  /** Find the "Resources" (own profile) or "More" (other profiles) button in the top card. */
-  function findMoreOrResourcesButton(main: HTMLElement): HTMLButtonElement | null {
+  interface ProfileActionButton {
+    kind: 'more' | 'resources';
+    button: HTMLButtonElement;
+  }
+
+  /** Find the "More" (other profiles) or "Resources" (own profile) button in the top card. */
+  function findProfileActionButton(main: HTMLElement): ProfileActionButton | null {
+    let resources: HTMLButtonElement | null = null;
     const buttons = Array.from(main.querySelectorAll<HTMLButtonElement>('button'));
     for (const btn of buttons) {
       const text = (btn.innerText || btn.textContent || '').trim();
       const aria = (btn.getAttribute('aria-label') || '').trim();
-      if (/^(resources|more)$/i.test(text) || /^(more actions|resources)$/i.test(aria)) {
-        return btn;
+      if (/^(more|more actions)$/i.test(text) || /^(more actions|more)$/i.test(aria)) {
+        return { kind: 'more', button: btn };
+      }
+      if (/^resources$/i.test(text) || /^resources$/i.test(aria)) {
+        resources ??= btn;
       }
     }
-    return null;
+    return resources ? { kind: 'resources', button: resources } : null;
+  }
+
+  function findProfileNameElement(main: HTMLElement): HTMLElement | null {
+    const h1 = main.querySelector<HTMLElement>('h1');
+    if (h1) return h1;
+    const topSection =
+      main.querySelector('a[href*="contact-info"]')?.closest('section') ??
+      main.querySelector('section');
+    return topSection?.querySelector<HTMLElement>('h2') ?? null;
   }
 
   function findSaveToPdfItem(): HTMLElement | null {
@@ -417,31 +444,57 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
     }
   }
 
+  function isUiMounted(): boolean {
+    return buttonUis.length > 0 || statusHost !== null;
+  }
+
+  function setStatus(text: string): void {
+    if (statusEl) statusEl.textContent = text;
+  }
+
+  function setButtonsBusy(busy: boolean): void {
+    for (const ui of buttonUis) {
+      ui.button.disabled = busy;
+      ui.button.textContent = busy ? 'Capturing profile…' : 'Save Profile Snapshot';
+    }
+  }
+
+  function setUiVisible(visible: boolean): void {
+    const seen = new Set<HTMLElement>();
+    const apply = (el: HTMLElement | null) => {
+      if (!el || seen.has(el)) return;
+      seen.add(el);
+      el.style.visibility = visible ? '' : 'hidden';
+    };
+    for (const ui of buttonUis) apply(ui.host);
+    apply(statusHost);
+  }
+
   async function runCapture(): Promise<void> {
-    if (capturing || !button || !statusEl || !host) return;
+    if (capturing || buttonUis.length === 0 || !statusEl) return;
     const profileUrl = canonicalizeProfileUrl(location.href);
     if (!profileUrl) return;
 
     const main = findProfileColumn();
     if (!main) {
       const msg = 'Could not find the LinkedIn profile main column.';
-      statusEl.textContent = msg;
+      setStatus(msg);
       showNotice(msg, 'error');
       return;
     }
-    const menuBtn = findMoreOrResourcesButton(main);
-    if (!menuBtn) {
+    const action = findProfileActionButton(main);
+    if (!action) {
       const msg = 'Could not find the "Resources" or "More" button on this profile.';
-      statusEl.textContent = msg;
+      setStatus(msg);
       showNotice(msg, 'error');
       return;
     }
+    const menuBtn = action.button;
 
     const runId = ++captureRunId;
     capturing = true;
-    button.disabled = true;
-    button.textContent = 'Capturing profile…';
-    statusEl.textContent = '1/2 Triggering LinkedIn "Save to PDF"…';
+    setButtonsBusy(true);
+    setStatus('1/2 Triggering LinkedIn "Save to PDF"…');
 
     const scroller = findScrollContainer(main);
     const preClickScrollTop = getScrollTop(scroller);
@@ -478,16 +531,16 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
       assertCaptureActive(runId);
 
       // Step 2: Capture the full-page profile screenshot (strictly excluding right rail).
-      if (statusEl) statusEl.textContent = '2/2 Scrolling & capturing full-page profile…';
-      if (host) host.style.visibility = 'hidden';
+      setStatus('2/2 Scrolling & capturing full-page profile…');
+      setUiVisible(false);
       await sleep(80);
       const { pages: pageDataUrls, identity, sections } = await captureFullProfilePages(main, preClickScrollTop, runId);
-      if (host) host.style.visibility = '';
+      setUiVisible(true);
       if (pageDataUrls.length === 0) {
         throw new Error('No profile screenshot pages were captured.');
       }
 
-      if (statusEl) statusEl.textContent = `Saving snapshot (${pageDataUrls.length} visual pages + LinkedIn PDF)…`;
+      setStatus(`Saving snapshot (${pageDataUrls.length} visual pages + LinkedIn PDF)…`);
       const done = await sendRuntimeMessage<{ ok?: boolean; unchanged?: boolean; snapshot?: ProfileSnapshot; error?: string }>({
         type: 'SAVE_PROFILE_SNAPSHOT',
         profileUrl,
@@ -502,84 +555,67 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
       didArm = false;
       const savedName = done.snapshot.name || identity.name;
       if (done.unchanged) {
-        if (statusEl) statusEl.textContent = 'No changes in Experience, Education, or Certifications — kept existing PDF.';
-        if (host) showNotice(`No changes for "${savedName}" — kept existing PDF`, 'success');
+        setStatus('No changes in Experience, Education, or Certifications — kept existing PDF.');
+        if (isUiMounted()) showNotice(`No changes for "${savedName}" — kept existing PDF`, 'success');
       } else {
-        if (statusEl) statusEl.textContent = `Saved snapshot (${done.snapshot.pageCount} pages).`;
-        if (host) showNotice(`Saved profile snapshot for "${savedName}"`, 'success');
+        setStatus(`Saved snapshot (${done.snapshot.pageCount} pages).`);
+        if (isUiMounted()) showNotice(`Saved profile snapshot for "${savedName}"`, 'success');
       }
     } catch (error) {
-      if (host) host.style.visibility = '';
+      setUiVisible(true);
       if (didArm) {
         await sendRuntimeMessage({ type: 'CANCEL_PROFILE_PDF_CAPTURE' }).catch(() => undefined);
       }
       const msg = error instanceof Error ? error.message : String(error);
-      if (statusEl) statusEl.textContent = `Capture failed: ${msg}`;
-      if (host) showNotice(`Profile snapshot failed: ${msg}`, 'error');
+      setStatus(`Capture failed: ${msg}`);
+      if (isUiMounted()) showNotice(`Profile snapshot failed: ${msg}`, 'error');
     } finally {
       if (runId === captureRunId) setScrollTop(scroller, preClickScrollTop);
       capturing = false;
-      if (button) {
-        button.disabled = false;
-        button.textContent = 'Save Profile Snapshot';
-      }
+      setButtonsBusy(false);
+      setUiVisible(true);
     }
   }
 
-  function mountUi(): void {
-    if (host) return;
-    host = document.createElement('div');
-    host.setAttribute('data-postvault-profile-ui', '1');
-    host.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483646;';
-    const shadow = host.attachShadow({ mode: 'open' });
-    shadow.innerHTML = `
-      <style>
-        .pv-box {
-          display: flex;
-          flex-direction: column;
-          align-items: flex-end;
-          gap: 6px;
-          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-        }
-        button {
-          appearance: none;
-          border: 1px solid rgba(255,255,255,0.18);
-          background: #0a66c2;
-          color: #ffffff;
-          font-size: 13px;
-          font-weight: 600;
-          padding: 9px 14px;
-          border-radius: 999px;
-          cursor: pointer;
-          box-shadow: 0 6px 20px rgba(15, 23, 42, 0.25);
-          transition: background 0.15s ease, opacity 0.15s ease;
-        }
-        button:hover:not(:disabled) { background: #004182; }
-        button:disabled { opacity: 0.72; cursor: wait; }
-        .pv-status {
-          max-width: 300px;
-          font-size: 12px;
-          line-height: 1.35;
-          color: #0f172a;
-          background: rgba(255,255,255,0.96);
-          border: 1px solid rgba(15,23,42,0.12);
-          border-radius: 8px;
-          padding: 6px 10px;
-          box-shadow: 0 4px 12px rgba(15,23,42,0.12);
-        }
-        .pv-status:empty { display: none; }
-      </style>
-      <div class="pv-box">
-        <div class="pv-status" role="status" aria-live="polite"></div>
-        <button type="button" data-postvault-profile-save="1">Save Profile Snapshot</button>
-      </div>
+  function buttonCss(compact: boolean): string {
+    return `
+      button {
+        appearance: none;
+        border: 1px solid rgba(255,255,255,0.18);
+        background: #0a66c2;
+        color: #ffffff;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: ${compact ? '12px' : '13px'};
+        font-weight: 600;
+        line-height: 1.2;
+        padding: ${compact ? '7px 12px' : '9px 14px'};
+        border-radius: 999px;
+        cursor: pointer;
+        box-shadow: ${compact ? '0 2px 8px rgba(15, 23, 42, 0.2)' : '0 6px 20px rgba(15, 23, 42, 0.25)'};
+        transition: background 0.15s ease, opacity 0.15s ease;
+        white-space: nowrap;
+      }
+      button:hover:not(:disabled) { background: #004182; }
+      button:disabled { opacity: 0.72; cursor: wait; }
     `;
-    button = shadow.querySelector('button');
-    statusEl = shadow.querySelector('.pv-status');
-    button?.addEventListener('click', () => {
-      void runCapture();
-    });
-    document.documentElement.appendChild(host);
+  }
+
+  function statusCss(): string {
+    return `
+      .pv-status {
+        max-width: 300px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 12px;
+        line-height: 1.35;
+        color: #0f172a;
+        background: rgba(255,255,255,0.96);
+        border: 1px solid rgba(15,23,42,0.12);
+        border-radius: 8px;
+        padding: 6px 10px;
+        box-shadow: 0 4px 12px rgba(15,23,42,0.12);
+      }
+      .pv-status:empty { display: none; }
+    `;
   }
 
   function unmountUi(): void {
@@ -591,14 +627,109 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
       noticeHost.remove();
       noticeHost = null;
     }
-    if (!host) return;
-    host.remove();
-    host = null;
-    button = null;
+    for (const ui of buttonUis) ui.host.remove();
+    if (statusHost) statusHost.remove();
+    buttonUis = [];
+    statusHost = null;
     statusEl = null;
+    uiMode = null;
   }
 
-  function syncRoute(): void {
+  function mountFloatingUi(): void {
+    if (uiMode === 'floating' && buttonUis.length === 1 && buttonUis[0].host.isConnected && statusEl) return;
+    unmountUi();
+    const host = document.createElement('div');
+    host.setAttribute('data-postvault-profile-ui', 'floating');
+    host.setAttribute('data-postvault-profile-placement', 'floating');
+    host.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483646;';
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>
+        .pv-box {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+          gap: 6px;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        ${buttonCss(false)}
+        ${statusCss()}
+      </style>
+      <div class="pv-box">
+        <div class="pv-status" role="status" aria-live="polite"></div>
+        <button type="button" data-postvault-profile-save="1" data-postvault-profile-placement="floating">Save Profile Snapshot</button>
+      </div>
+    `;
+    const button = shadow.querySelector<HTMLButtonElement>('button');
+    const status = shadow.querySelector<HTMLDivElement>('.pv-status');
+    if (!button || !status) return;
+    button.addEventListener('click', () => {
+      void runCapture();
+    });
+    statusEl = status;
+    statusHost = host;
+    buttonUis = [{ host, button, placement: 'floating' }];
+    uiMode = 'floating';
+    document.documentElement.appendChild(host);
+  }
+
+  function mountInlineUi(nameEl: HTMLElement, moreBtn: HTMLButtonElement): void {
+    const nameEntry = buttonUis.find((ui) => ui.placement === 'name');
+    const moreEntry = buttonUis.find((ui) => ui.placement === 'more');
+    if (
+      uiMode === 'inline' &&
+      nameEntry &&
+      moreEntry &&
+      statusEl &&
+      statusHost?.isConnected &&
+      nameEntry.host.isConnected &&
+      nameEntry.host.parentElement === nameEl &&
+      moreEntry.host.isConnected &&
+      moreEntry.host.previousElementSibling === moreBtn
+    ) {
+      return;
+    }
+    unmountUi();
+
+    const createInlineButton = (placement: 'name' | 'more'): SaveButtonUi => {
+      const host = document.createElement('span');
+      host.setAttribute('data-postvault-profile-ui', placement);
+      host.setAttribute('data-postvault-profile-placement', placement);
+      host.style.cssText = `display:inline-flex;align-items:center;vertical-align:middle;margin-left:${placement === 'name' ? '10px' : '8px'};`;
+      const shadow = host.attachShadow({ mode: 'open' });
+      shadow.innerHTML = `
+        <style>${buttonCss(true)}</style>
+        <button type="button" data-postvault-profile-save="1" data-postvault-profile-placement="${placement}">Save Profile Snapshot</button>
+      `;
+      const button = shadow.querySelector<HTMLButtonElement>('button')!;
+      button.addEventListener('click', () => {
+        void runCapture();
+      });
+      return { host, button, placement };
+    };
+
+    const nameHostUi = createInlineButton('name');
+    const moreHostUi = createInlineButton('more');
+    nameEl.appendChild(nameHostUi.host);
+    moreBtn.insertAdjacentElement('afterend', moreHostUi.host);
+
+    const statusHostEl = document.createElement('div');
+    statusHostEl.setAttribute('data-postvault-profile-ui', 'status');
+    statusHostEl.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483646;pointer-events:none;';
+    const statusShadow = statusHostEl.attachShadow({ mode: 'open' });
+    statusShadow.innerHTML = `
+      <style>${statusCss()}</style>
+      <div class="pv-status" role="status" aria-live="polite"></div>
+    `;
+    statusEl = statusShadow.querySelector<HTMLDivElement>('.pv-status');
+    statusHost = statusHostEl;
+    document.documentElement.appendChild(statusHostEl);
+
+    buttonUis = [nameHostUi, moreHostUi];
+    uiMode = 'inline';
+  }
+
+  function refreshUi(): void {
     const nextUrl = canonicalizeProfileUrl(location.href);
     if (nextUrl !== currentProfileUrl) {
       if (capturing) {
@@ -606,11 +737,32 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
         void sendRuntimeMessage({ type: 'CANCEL_PROFILE_PDF_CAPTURE' }).catch(() => undefined);
       }
       currentProfileUrl = nextUrl;
-      if (statusEl) statusEl.textContent = '';
+      unmountUi();
     }
-    if (nextUrl) mountUi();
-    else unmountUi();
+    if (!nextUrl) {
+      unmountUi();
+      return;
+    }
+
+    const main = findProfileColumn();
+    const action = main ? findProfileActionButton(main) : null;
+    if (main && action?.kind === 'more') {
+      const nameEl = findProfileNameElement(main);
+      if (nameEl) {
+        mountInlineUi(nameEl, action.button);
+        return;
+      }
+    }
+    mountFloatingUi();
   }
+
+  const scheduleRefresh = (): void => {
+    if (refreshTimer) return;
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null;
+      refreshUi();
+    }, 150);
+  };
 
   window.addEventListener('pagehide', () => {
     if (capturing) {
@@ -619,12 +771,7 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
     }
   });
 
-  syncRoute();
-  let lastHref = location.href;
-  setInterval(() => {
-    if (location.href !== lastHref) {
-      lastHref = location.href;
-      syncRoute();
-    }
-  }, 800);
+  refreshUi();
+  new MutationObserver(scheduleRefresh).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(refreshUi, 800);
 })();

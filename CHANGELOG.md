@@ -26,6 +26,12 @@ project's pre-stable convention below.
 
 _No unreleased changes yet._
 
+## [0.1.20] - 2026-12-29
+
+### Changed
+
+- **Profile save action placement (REQ-24):** on other people's LinkedIn profiles, **Save Profile Snapshot** now appears inline in two places — immediately to the right of the person's name and immediately to the right of the **More** button — and reattaches if LinkedIn re-renders the page. Own profiles (with a **Resources** button) and profiles without those anchors keep the existing floating bottom-right button. Both inline locations are temporary for owner comparison; one will be removed after live review.
+
 ## [0.1.19] - 2026-12-29
 
 ### Added

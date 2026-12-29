@@ -3,7 +3,7 @@ id: 2
 type: story
 title: "Save a LinkedIn profile as a timestamped PDF snapshot"
 parent: epic-linkedin-profile-pdf-snapshots
-covers: [REQ-02, REQ-03, REQ-04, REQ-05, REQ-06, REQ-07, REQ-08, REQ-09, REQ-10, REQ-11, REQ-12, REQ-18, REQ-19]
+covers: [REQ-02, REQ-03, REQ-04, REQ-05, REQ-06, REQ-07, REQ-08, REQ-09, REQ-10, REQ-11, REQ-12, REQ-18, REQ-19, REQ-24]
 okrs: [OKR-1]
 invariants: [INV-01, INV-02, INV-03, INV-04]
 context: [src/content.ts, src/background.ts, src/manifest.json, src/lib/types.ts, src/lib/db.ts, src/lib/items.ts, src/lib/utils.ts, src/linkedin/adapter.ts, src/linkedin/save.ts, tests/e2e.mjs, tests/unit/items.test.ts]
@@ -41,6 +41,7 @@ Waits on Ticket 1 (**Prove a complete four-part profile PDF capture and approve 
 - **REQ-12 — Page state restore:** WHEN profile capture ends (on success, error, or cancellation), the extension shall restore the profile tab's original scroll position and any temporarily hidden page chrome, with no leftover capture overlays or controls (skipping page restore if the tab was closed).
 - **REQ-18 — Snapshot available after reload:** WHEN the owner reloads the extension after a successful profile capture, the stored snapshot metadata and PDF blob shall remain intact and readable in local storage.
 - **REQ-19 — Success confirmation notice:** WHEN profile capture succeeds, the extension shall show a confirmation notice naming the saved profile.
+- **REQ-24 — Profile save action placement:** WHEN the owner views another person's LinkedIn personal profile, the extension shall display the profile save action inline both immediately to the right of the person's name and immediately to the right of the **More** button, reattaching if LinkedIn re-renders the page; own profiles (with **Resources**) and profiles without those anchors keep the floating bottom-right save button. Both inline locations are temporary for owner comparison.
 
 ## Invariants & Boundaries
 
@@ -65,6 +66,7 @@ Waits on Ticket 1 (**Prove a complete four-part profile PDF capture and approve 
 | REQ-12 | Capture finishes on scrolled profile | Original URL and scroll position are restored; temporary hidden chrome and capture overlays are absent | E2E scroll/chrome assertions; live check |
 | REQ-18 | Extension reloaded after successful capture | Stored snapshot metadata and PDF blob remain intact and readable in IndexedDB without network | E2E reload + IndexedDB read check |
 | REQ-19 | Capture succeeds | Success notice names the saved profile | E2E notice check; live observation |
+| REQ-24 | Other person's `/in/` profile with a name and **More** button; own profile with **Resources**; missing anchors; LinkedIn re-render | Two inline save buttons appear right of the name and right of **More**, reattach after re-render, and both capture; own profiles and profiles without anchors show the floating button | E2E placement/reattach/own-profile checks; live check on a real other-person profile |
 | INV-01 | Profile capture/save runs | No external network upload of profile/PDF data occurs | E2E network request guard; code inspection |
 | INV-02 | Profile capture runs on `/in/` page | Only current-session profile content is read; no LinkedIn social action or profile edit occurs | E2E/network inspection; code review |
 | INV-03 | Save same profile twice; run post JSON restore while profile snapshots exist | Earlier snapshot and PDF remain intact; post restore preserves profile snapshot stores | E2E snapshot list + stored PDF checks |
