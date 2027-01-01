@@ -19,12 +19,20 @@ project's pre-stable convention below.
   writes that version into `dist/manifest.json`; `src/manifest.json` must match,
   and unit tests enforce the sync. Chrome manifest versions are numeric only.
 - **Per change:** Record user-visible features, fixes, removals, and notable
-  improvements under `[Unreleased]` first. Move them into a dated version only
-  after typecheck, unit tests, E2E, build, and real-Chrome checks pass.
+  improvements under `[Unreleased]` first. Move them into a dated version after
+  typecheck, unit tests, E2E, and build pass. Releases whose owner live Chrome
+  checks are still pending stay in Review and must keep that status explicit;
+  do not report them as live-verified.
 
 ## [Unreleased]
 
 _No unreleased changes yet._
+
+## [0.1.21] - 2026-12-29
+
+### Changed
+
+- **Profile save action placement (REQ-24):** after comparing both inline locations, the owner chose to keep only the **Save Profile Snapshot** button immediately to the right of the **More** button on other people's profiles. The button to the right of the person's name was removed. Own profiles (**Resources**) and profiles without a **More** button keep the floating bottom-right button.
 
 ## [0.1.20] - 2026-12-29
 

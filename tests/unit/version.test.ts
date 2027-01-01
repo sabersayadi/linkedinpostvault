@@ -6,12 +6,21 @@ import { getAppVersion } from '../../src/lib/version';
 const root = process.cwd();
 const packageJson = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { version: string };
 const manifest = JSON.parse(readFileSync(path.join(root, 'src/manifest.json'), 'utf8')) as { version: string };
+const packageLock = JSON.parse(readFileSync(path.join(root, 'package-lock.json'), 'utf8')) as {
+  version: string;
+  packages?: Record<string, { version?: string }>;
+};
 const changelog = readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
 
 describe('extension versioning', () => {
   it('keeps package.json and the source manifest in sync', () => {
     expect(packageJson.version).toMatch(/^\d+\.\d+\.\d+$/);
     expect(manifest.version).toBe(packageJson.version);
+  });
+
+  it('keeps package-lock.json in sync with package.json', () => {
+    expect(packageLock.version).toBe(packageJson.version);
+    expect(packageLock.packages?.['']?.version).toBe(packageJson.version);
   });
 
   it('uses a Chrome-compatible numeric manifest version', () => {

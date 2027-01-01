@@ -19,7 +19,7 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
   if (w[FLAG]) return;
   w[FLAG] = true;
 
-  type SavePlacement = 'floating' | 'name' | 'more';
+  type SavePlacement = 'floating' | 'more';
   interface SaveButtonUi {
     host: HTMLElement;
     button: HTMLButtonElement;
@@ -249,15 +249,6 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
       }
     }
     return resources ? { kind: 'resources', button: resources } : null;
-  }
-
-  function findProfileNameElement(main: HTMLElement): HTMLElement | null {
-    const h1 = main.querySelector<HTMLElement>('h1');
-    if (h1) return h1;
-    const topSection =
-      main.querySelector('a[href*="contact-info"]')?.closest('section') ??
-      main.querySelector('section');
-    return topSection?.querySelector<HTMLElement>('h2') ?? null;
   }
 
   function findSaveToPdfItem(): HTMLElement | null {
@@ -673,17 +664,13 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
     document.documentElement.appendChild(host);
   }
 
-  function mountInlineUi(nameEl: HTMLElement, moreBtn: HTMLButtonElement): void {
-    const nameEntry = buttonUis.find((ui) => ui.placement === 'name');
+  function mountInlineUi(moreBtn: HTMLButtonElement): void {
     const moreEntry = buttonUis.find((ui) => ui.placement === 'more');
     if (
       uiMode === 'inline' &&
-      nameEntry &&
       moreEntry &&
       statusEl &&
       statusHost?.isConnected &&
-      nameEntry.host.isConnected &&
-      nameEntry.host.parentElement === nameEl &&
       moreEntry.host.isConnected &&
       moreEntry.host.previousElementSibling === moreBtn
     ) {
@@ -691,27 +678,20 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
     }
     unmountUi();
 
-    const createInlineButton = (placement: 'name' | 'more'): SaveButtonUi => {
-      const host = document.createElement('span');
-      host.setAttribute('data-postvault-profile-ui', placement);
-      host.setAttribute('data-postvault-profile-placement', placement);
-      host.style.cssText = `display:inline-flex;align-items:center;vertical-align:middle;margin-left:${placement === 'name' ? '10px' : '8px'};`;
-      const shadow = host.attachShadow({ mode: 'open' });
-      shadow.innerHTML = `
-        <style>${buttonCss(true)}</style>
-        <button type="button" data-postvault-profile-save="1" data-postvault-profile-placement="${placement}">Save Profile Snapshot</button>
-      `;
-      const button = shadow.querySelector<HTMLButtonElement>('button')!;
-      button.addEventListener('click', () => {
-        void runCapture();
-      });
-      return { host, button, placement };
-    };
-
-    const nameHostUi = createInlineButton('name');
-    const moreHostUi = createInlineButton('more');
-    nameEl.appendChild(nameHostUi.host);
-    moreBtn.insertAdjacentElement('afterend', moreHostUi.host);
+    const host = document.createElement('span');
+    host.setAttribute('data-postvault-profile-ui', 'more');
+    host.setAttribute('data-postvault-profile-placement', 'more');
+    host.style.cssText = 'display:inline-flex;align-items:center;vertical-align:middle;margin-left:8px;';
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `
+      <style>${buttonCss(true)}</style>
+      <button type="button" data-postvault-profile-save="1" data-postvault-profile-placement="more">Save Profile Snapshot</button>
+    `;
+    const button = shadow.querySelector<HTMLButtonElement>('button')!;
+    button.addEventListener('click', () => {
+      void runCapture();
+    });
+    moreBtn.insertAdjacentElement('afterend', host);
 
     const statusHostEl = document.createElement('div');
     statusHostEl.setAttribute('data-postvault-profile-ui', 'status');
@@ -725,7 +705,7 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
     statusHost = statusHostEl;
     document.documentElement.appendChild(statusHostEl);
 
-    buttonUis = [nameHostUi, moreHostUi];
+    buttonUis = [{ host, button, placement: 'more' }];
     uiMode = 'inline';
   }
 
@@ -747,11 +727,8 @@ const PRE_SCROLL_TIMEOUT_MS = 14_000;
     const main = findProfileColumn();
     const action = main ? findProfileActionButton(main) : null;
     if (main && action?.kind === 'more') {
-      const nameEl = findProfileNameElement(main);
-      if (nameEl) {
-        mountInlineUi(nameEl, action.button);
-        return;
-      }
+      mountInlineUi(action.button);
+      return;
     }
     mountFloatingUi();
   }

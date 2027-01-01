@@ -3,3 +3,9 @@ dist/
 samples/
 *.log
 .DS_Store
+.agents/
+.claude/
+.codegraph/
+.grok/
+opencode.json
+skills-lock.json
